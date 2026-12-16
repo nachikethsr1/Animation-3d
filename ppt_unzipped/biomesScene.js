@@ -20,6 +20,8 @@ import { createBee } from './beeModel.js';
 import { createBird } from './birdModel.js';
 import { createFarmer, createWorker, createExcavator } from './humanActivityModels.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 
@@ -105,7 +107,8 @@ export class BiomesScene {
     const sun = new THREE.DirectionalLight(0xfff1c8, 1.3);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 40;
     sun.shadow.camera.left = -12;
@@ -620,7 +623,7 @@ export class BiomesScene {
     }
 
     // Nutrient particles — small glowing spheres
-    const nutrientCount = 20;
+    const nutrientCount = Math.max(1, Math.round(20 * getQuality().particleScale));
     const nutrientGeo = new THREE.SphereGeometry(0.04, 5, 4);
     const nutrientMat = new THREE.MeshBasicMaterial({
       color: 0xf0ff5a,
@@ -628,7 +631,9 @@ export class BiomesScene {
       opacity: 0.85,
     });
     const nutrientInst = new THREE.InstancedMesh(nutrientGeo, nutrientMat, nutrientCount);
-    nutrientInst.frustumCulled = false;
+    // Nutrients stay inside the soil cutaway — static bounds allow culling
+    nutrientInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.6);
+    nutrientInst.frustumCulled = true;
     const nutrientData = [];
     const dummy = new THREE.Object3D();
     for (let i = 0; i < nutrientCount; i++) {
@@ -884,20 +889,11 @@ export class BiomesScene {
   // ── Label helpers ────────────────────────────────────
 
   _addSectionLabel(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#faf5e8';
-    ctx.font = '600 40px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '4px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      font: '600 40px "Inter", system-ui, sans-serif',
+      color: '#faf5e8',
+      letterSpacing: '4px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.5, 0.65);
     const mesh = new THREE.Mesh(geo, mat);
@@ -906,20 +902,12 @@ export class BiomesScene {
   }
 
   _addSectionSubtitle(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#d8cfb8';
-    ctx.font = '500 26px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '2px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      height: 64,
+      font: '500 26px "Inter", system-ui, sans-serif',
+      color: '#d8cfb8',
+      letterSpacing: '2px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.0, 0.5);
     const mesh = new THREE.Mesh(geo, mat);

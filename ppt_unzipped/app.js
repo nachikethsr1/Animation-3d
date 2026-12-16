@@ -35,6 +35,7 @@ export class App {
     this._registerScenes();
     this._wireUI();
     this._initFeedback();
+    this._initVisibility();
   }
 
   // ── Boot ────────────────────────────────────────────────
@@ -61,6 +62,8 @@ export class App {
       progressLabel: $('progress-label'),
       progressDots:  $('progress-dots'),
       kbdHint:       $('kbd-hint'),
+      screenReader:  $('screen-reader-announcements'),
+      toastRegion:   $('toast-region'),
       canvasContainer: $('canvas-container'),
     };
   }
@@ -149,11 +152,16 @@ export class App {
   // ── Lifecycle ───────────────────────────────────────────
 
   start() {
-    // Start the render loop. Initial visual state = HTML overlay
-    // (black screen + START button) covering an empty canvas.
-    // HUD is hidden; PresentationController will reveal it after EXPLORE.
+    // Start rendering only while the page is visible. A hidden page will
+    // start automatically when its visibilitychange event resumes it.
     this.hideHUD();
-    this.sceneManager.start();
+    this._appStarted = true;
+    if (document.hidden) {
+      if (!this._visibilityPaused) this._handleVisibilityChange();
+    } else {
+      this.sceneManager.start();
+    }
+    this.announce('The Living Planet presentation. Select Start to begin. When TAP is active, use Space or Right Arrow to advance; press R to replay, M to mute, or F for fullscreen.');
   }
 
   // ── Controls (from buttons or keyboard) ─────────────────
@@ -165,6 +173,7 @@ export class App {
     }
     this.dom.btnMute.setAttribute('aria-pressed', String(muted));
     this.dom.btnMute.title = muted ? 'Unmute (M)' : 'Mute (M)';
+    this.announce(muted ? 'Audio muted.' : 'Audio unmuted.');
   }
 
   replay() {
@@ -174,11 +183,29 @@ export class App {
   toggleFullscreen() {
     const doc = document;
     const el = doc.documentElement;
-    if (!doc.fullscreenElement) {
-      el.requestFullscreen?.().catch(() => {});
-    } else {
-      doc.exitFullscreen?.().catch(() => {});
+    const active = this._getFullscreenElement();
+    const request = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen || doc.webkitCancelFullScreen;
+
+    try {
+      const result = active
+        ? (exit ? exit.call(doc) : null)
+        : (request ? request.call(el) : null);
+      if (!request && !active || active && !exit) {
+        this.showToast('Fullscreen is not supported by this browser.');
+        return;
+      }
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => this.showToast('Fullscreen could not be enabled.'));
+      }
+    } catch (err) {
+      this.showToast('Fullscreen could not be enabled.');
     }
+  }
+
+  _getFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+      document.webkitCurrentFullScreenElement || null;
   }
 
   // ── HUD API (called by PresentationController & scenes) ─
@@ -279,6 +306,26 @@ export class App {
   showExploreScreen() { this.dom.exploreScreen.classList.remove('hidden'); }
   hideExploreScreen() { this.dom.exploreScreen.classList.add('hidden'); }
 
+  announce(message) {
+    const region = this.dom.screenReader;
+    if (!region || !message) return;
+    region.textContent = '';
+    requestAnimationFrame(() => { region.textContent = message; });
+  }
+
+  showToast(message, duration = 5000) {
+    const region = this.dom.toastRegion;
+    if (!region) return;
+    clearTimeout(this._toastTimer);
+    region.classList.add('visible');
+    region.textContent = '';
+    requestAnimationFrame(() => { region.textContent = message; });
+    this._toastTimer = setTimeout(() => {
+      region.classList.remove('visible');
+      this._toastTimer = setTimeout(() => { region.textContent = ''; }, 250);
+    }, duration);
+  }
+
   // ── Flash overlay (transitions) ─────────────────────────
   // GSAP animates opacity on the returned element. Caller sets the
   // colour first (white for START→forest, black for EXPLORE→Scene 1).
@@ -296,6 +343,29 @@ export class App {
 
     this._syncFullscreenIcon();
     document.addEventListener('fullscreenchange', () => this._syncFullscreenIcon());
+    document.addEventListener('webkitfullscreenchange', () => this._syncFullscreenIcon());
+  }
+
+  _initVisibility() {
+    this._appStarted = false;
+    this._visibilityPaused = false;
+    this._handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (this._visibilityPaused) return;
+        this._visibilityPaused = true;
+        this.sceneManager.stop();
+        gsap.globalTimeline.pause();
+        this.audioManager.suspend();
+        return;
+      }
+      if (!this._visibilityPaused) return;
+      this._visibilityPaused = false;
+      gsap.globalTimeline.resume();
+      this.audioManager.resume();
+      if (this._appStarted) this.sceneManager.start();
+    };
+    document.addEventListener('visibilitychange', this._handleVisibilityChange);
+    if (document.hidden) this._handleVisibilityChange();
   }
 
   _onActivity() {
@@ -363,12 +433,18 @@ export class App {
     const btn = this.dom.btnFullscreen;
     const span = btn?.querySelector('span');
     if (!span) return;
-    const active = !!document.fullscreenElement;
+    const active = !!this._getFullscreenElement();
+    const previous = this._fullscreenActive;
+    this._fullscreenActive = active;
     const expand = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
     const compress = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
     span.innerHTML = active ? compress : expand;
     btn.setAttribute('aria-pressed', String(active));
+    btn.setAttribute('aria-label', active ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)');
     btn.title = active ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+    if (previous !== undefined && previous !== active) {
+      this.announce(active ? 'Entered fullscreen.' : 'Exited fullscreen.');
+    }
   }
 
   getFlash()               { return this.dom.flash; }

@@ -21,6 +21,8 @@ import { createDeer } from './deerModel.js';
 import { createTiger } from './tigerModel.js';
 import { createDinosaur } from './dinosaurModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 import { createContactShadow } from './contactShadow.js';
@@ -100,7 +102,8 @@ export class EnergyFlowScene {
     const sun = new THREE.DirectionalLight(0xfff4dd, 1.25);
     sun.position.set(18, 30, 14);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 80;
     sun.shadow.camera.left = -25;
@@ -204,26 +207,11 @@ export class EnergyFlowScene {
   }
 
   _makeLabelTexture(text) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.fillStyle = '#3a3226';
-    ctx.font = '600 40px "Inter", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.letterSpacing = '6px';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    return tex;
+    return getLabelTexture(text, {
+      font: '600 40px "Inter", system-ui, sans-serif',
+      color: '#3a3226',
+      letterSpacing: '6px',
+    });
   }
 
   // ── Plants on the bottom tier ─────────────────────────
@@ -365,15 +353,17 @@ export class EnergyFlowScene {
 
     this.audioManager.play('transition');
 
-    // Slight sway on all plants
+    // Slight sway on all plants — tracked so exit() can kill the
+    // infinite tweens (otherwise GSAP pins the plant objects forever)
+    this._swayTweens = [];
     for (const p of this.plants) {
-      gsap.to(p.group.rotation, {
+      this._swayTweens.push(gsap.to(p.group.rotation, {
         z: 0.05,
         duration: 1.5,
         ease: 'sine.inOut',
         yoyo: true,
         repeat: -1,
-      });
+      }));
     }
 
     await delay(2000);
@@ -896,6 +886,8 @@ export class EnergyFlowScene {
 
   async exit() {
     this.anim.killAll();
+    for (const tw of this._swayTweens || []) tw.kill();
+    this._swayTweens = [];
     this.audioManager.stopAllAmbience();
 
     // Remove DOM labels

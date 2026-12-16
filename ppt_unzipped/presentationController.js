@@ -92,8 +92,23 @@ export class PresentationController {
       // Now the presenter can trigger the mountain disappearance
       this.app.setTapVisible(true);
       this.app.setTapEnabled(true);
+      this.app.dom.btnTap.focus({ preventScroll: true });
+      this.app.announce('Opening scene ready. Press Space or Right Arrow, or activate TAP, to continue.');
     } catch (err) {
       console.error('[PresentationController] startPresentation failed:', err);
+      this._showError('Could not start the opening scene. Select Start to try again.');
+      this.app.setFlashOpacity(0);
+      this.app.setTapVisible(false);
+      this.app.showStartScreen();
+      const startButton = this.app.dom.btnStart;
+      if (startButton) {
+        gsap.set(startButton, { clearProps: 'transform,filter,boxShadow' });
+        const label = startButton.querySelector('.btn-label');
+        if (label) gsap.set(label, { clearProps: 'opacity' });
+      }
+      this.started = false;
+      this.sceneKey = null;
+      this.stepIndex = 0;
     } finally {
       this.busy = false;
     }
@@ -130,8 +145,25 @@ export class PresentationController {
       // TAP becomes active
       this.app.setTapVisible(true);
       this.app.setTapEnabled(true);
+      this.app.dom.btnTap.focus({ preventScroll: true });
+      this.app.announce('Energy Flow scene. Step one of six. Press Space or Right Arrow to continue.');
     } catch (err) {
       console.error('[PresentationController] explore failed:', err);
+      this._showError('Could not open Energy Flow. Select Explore to retry, or press R to restart.');
+      this.sceneKey = 'opening';
+      this.stepIndex = SCENE_FLOW.opening.steps.length;
+      this.app.hideExploreScreen();
+      const exploreButton = this.app.dom.btnExplore;
+      if (exploreButton) {
+        gsap.set(exploreButton, { clearProps: 'transform,filter,boxShadow' });
+        const label = exploreButton.querySelector('.btn-label');
+        if (label) gsap.set(label, { clearProps: 'opacity' });
+      }
+      this.app.setFlashColor('#ffffff');
+      this.app.setFlashOpacity(0);
+      this.app.showExploreScreen();
+      this.app.setTapVisible(false);
+      exploreButton?.focus({ preventScroll: true });
     } finally {
       this.busy = false;
     }
@@ -148,7 +180,10 @@ export class PresentationController {
     if (!flow) return;
 
     const scene = this.sceneManager.getActiveScene();
-    if (!scene) return;
+    if (!scene) {
+      this._showError('The current scene is unavailable. Press R to restart.');
+      return;
+    }
 
     // If all steps in this scene are done, TAP advances to the next scene
     if (this.stepIndex >= flow.steps.length) {
@@ -172,10 +207,20 @@ export class PresentationController {
         await this._fadeToWhite(1.0);
         this.app.showExploreScreen();
         this.app.setTapVisible(false);
+        // Clear the white flash only after Explore is present underneath it;
+        // otherwise the opening sequence strands the button behind white.
+        await this._fadeFromFlash(0.9);
+        this.app.dom.btnExplore.focus({ preventScroll: true });
+        this.app.announce('Opening scene complete. The Explore button is now visible. Activate Explore to continue.');
         shouldReenableTap = false;
+      } else {
+        const sceneTitle = flow.title || 'Opening scene';
+        const readableStep = stepId.toLowerCase().replace(/_/g, ' ');
+        this.app.announce(`${sceneTitle}. ${readableStep}. Step ${this.stepIndex} of ${flow.steps.length} complete.`);
       }
     } catch (err) {
       console.error(`[PresentationController] step "${stepId}" failed:`, err);
+      this._showError('That step could not finish. Tap again to retry.');
     } finally {
       this.busy = false;
       if (
@@ -197,6 +242,11 @@ export class PresentationController {
 
   // ── Internal helpers ───────────────────────────────────
 
+  _showError(message) {
+    // The assertive live toast both displays and announces the failure.
+    this.app.showToast?.(message);
+  }
+
   _updateProgress() {
     const flow = SCENE_FLOW[this.sceneKey];
     if (!flow || flow.steps.length === 0) return;
@@ -217,6 +267,7 @@ export class PresentationController {
       // Presentation complete
       this.ended = true;
       this.app.setTapEnabled(false);
+      this.app.announce('Presentation complete. Press R to replay.');
       return;
     }
 
@@ -237,8 +288,14 @@ export class PresentationController {
       this.app.setSceneTitle(SCENE_FLOW[nextKey].title);
       this._updateProgress();
       this.app.setTapEnabled(true);
+      this.app.announce(`${SCENE_FLOW[nextKey].title}. Step one of ${SCENE_FLOW[nextKey].steps.length}.`);
     } catch (err) {
       console.error('[PresentationController] advance failed:', err);
+      this._showError(`Could not enter ${SCENE_FLOW[nextKey]?.title || 'the next scene'}. Press R to restart.`);
+      this.ended = true;
+      this.app.setTapVisible(false);
+      this.app.setTapEnabled(false);
+      this.app.setFlashOpacity(0);
     } finally {
       this.busy = false;
     }

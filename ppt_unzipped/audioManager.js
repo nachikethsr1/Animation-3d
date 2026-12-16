@@ -13,7 +13,7 @@
  * - A -3 dB limiter guarantees no one-shot spikes.
  *
  * API:
- *   unlock() / toggleMute() / play(name, options)
+ *   unlock() / toggleMute() / play(name, options) / suspend() / resume()
  *   startAmbience(name) / stopAmbience(name, fade) / stopAllAmbience(fade)
  *   setAmbiencePan(name, -1..1) / setAmbienceLevel(name, 0..2)
  *   dispose()
@@ -94,7 +94,13 @@ export class AudioManager {
 
   // ── One-shot sounds ───────────────────────────────────
   async play(name, options = {}) {
-    if (!this.ready || this.muted) return;
+    if (!this.ready || this.muted || !this.ctx || this.ctx.state === 'closed') return;
+    // Resume from browser-initiated suspension only while visible. During a
+    // tab switch, never queue a burst of stale one-shots for playback later.
+    if (this.ctx.state !== 'running') {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.ctx.resume().catch(() => {});
+    }
     try {
       switch (name) {
         case 'startRise':      return this._startRise(options);
@@ -543,6 +549,8 @@ export class AudioManager {
   }
 
   _birdChirp(dest = null) {
+    if (!this.ctx || this.ctx.state !== 'running' ||
+        (typeof document !== 'undefined' && document.hidden)) return;
     const t0 = this.ctx.currentTime;
     const out = dest || this._out((Math.random() - 0.5) * 1.1);
     const notes = 2 + Math.floor(Math.random() * 3);
@@ -676,6 +684,16 @@ export class AudioManager {
     return this._wrapAmbience({
       sources, gain: env, panner, base: 0.05,
     });
+  }
+
+  // ── Visibility (tab switch) ───────────────────────────
+  suspend() {
+    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+  }
+  resume() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   // ── Cleanup ───────────────────────────────────────────

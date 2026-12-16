@@ -200,6 +200,7 @@ export class App {
     this._registerScenes();
     this._wireUI();
     this._initFeedback();
+    this._initVisibility();
   }
 
   // ── Boot ────────────────────────────────────────────────
@@ -226,6 +227,8 @@ export class App {
       progressLabel: $('progress-label'),
       progressDots:  $('progress-dots'),
       kbdHint:       $('kbd-hint'),
+      screenReader:  $('screen-reader-announcements'),
+      toastRegion:   $('toast-region'),
       canvasContainer: $('canvas-container'),
     };
   }
@@ -314,11 +317,16 @@ export class App {
   // ── Lifecycle ───────────────────────────────────────────
 
   start() {
-    // Start the render loop. Initial visual state = HTML overlay
-    // (black screen + START button) covering an empty canvas.
-    // HUD is hidden; PresentationController will reveal it after EXPLORE.
+    // Start rendering only while the page is visible. A hidden page will
+    // start automatically when its visibilitychange event resumes it.
     this.hideHUD();
-    this.sceneManager.start();
+    this._appStarted = true;
+    if (document.hidden) {
+      if (!this._visibilityPaused) this._handleVisibilityChange();
+    } else {
+      this.sceneManager.start();
+    }
+    this.announce('The Living Planet presentation. Select Start to begin. When TAP is active, use Space or Right Arrow to advance; press R to replay, M to mute, or F for fullscreen.');
   }
 
   // ── Controls (from buttons or keyboard) ─────────────────
@@ -330,6 +338,7 @@ export class App {
     }
     this.dom.btnMute.setAttribute('aria-pressed', String(muted));
     this.dom.btnMute.title = muted ? 'Unmute (M)' : 'Mute (M)';
+    this.announce(muted ? 'Audio muted.' : 'Audio unmuted.');
   }
 
   replay() {
@@ -339,11 +348,29 @@ export class App {
   toggleFullscreen() {
     const doc = document;
     const el = doc.documentElement;
-    if (!doc.fullscreenElement) {
-      el.requestFullscreen?.().catch(() => {});
-    } else {
-      doc.exitFullscreen?.().catch(() => {});
+    const active = this._getFullscreenElement();
+    const request = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen || doc.webkitCancelFullScreen;
+
+    try {
+      const result = active
+        ? (exit ? exit.call(doc) : null)
+        : (request ? request.call(el) : null);
+      if (!request && !active || active && !exit) {
+        this.showToast('Fullscreen is not supported by this browser.');
+        return;
+      }
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => this.showToast('Fullscreen could not be enabled.'));
+      }
+    } catch (err) {
+      this.showToast('Fullscreen could not be enabled.');
     }
+  }
+
+  _getFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+      document.webkitCurrentFullScreenElement || null;
   }
 
   // ── HUD API (called by PresentationController & scenes) ─
@@ -444,6 +471,26 @@ export class App {
   showExploreScreen() { this.dom.exploreScreen.classList.remove('hidden'); }
   hideExploreScreen() { this.dom.exploreScreen.classList.add('hidden'); }
 
+  announce(message) {
+    const region = this.dom.screenReader;
+    if (!region || !message) return;
+    region.textContent = '';
+    requestAnimationFrame(() => { region.textContent = message; });
+  }
+
+  showToast(message, duration = 5000) {
+    const region = this.dom.toastRegion;
+    if (!region) return;
+    clearTimeout(this._toastTimer);
+    region.classList.add('visible');
+    region.textContent = '';
+    requestAnimationFrame(() => { region.textContent = message; });
+    this._toastTimer = setTimeout(() => {
+      region.classList.remove('visible');
+      this._toastTimer = setTimeout(() => { region.textContent = ''; }, 250);
+    }, duration);
+  }
+
   // ── Flash overlay (transitions) ─────────────────────────
   // GSAP animates opacity on the returned element. Caller sets the
   // colour first (white for START→forest, black for EXPLORE→Scene 1).
@@ -461,6 +508,29 @@ export class App {
 
     this._syncFullscreenIcon();
     document.addEventListener('fullscreenchange', () => this._syncFullscreenIcon());
+    document.addEventListener('webkitfullscreenchange', () => this._syncFullscreenIcon());
+  }
+
+  _initVisibility() {
+    this._appStarted = false;
+    this._visibilityPaused = false;
+    this._handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (this._visibilityPaused) return;
+        this._visibilityPaused = true;
+        this.sceneManager.stop();
+        gsap.globalTimeline.pause();
+        this.audioManager.suspend();
+        return;
+      }
+      if (!this._visibilityPaused) return;
+      this._visibilityPaused = false;
+      gsap.globalTimeline.resume();
+      this.audioManager.resume();
+      if (this._appStarted) this.sceneManager.start();
+    };
+    document.addEventListener('visibilitychange', this._handleVisibilityChange);
+    if (document.hidden) this._handleVisibilityChange();
   }
 
   _onActivity() {
@@ -528,12 +598,18 @@ export class App {
     const btn = this.dom.btnFullscreen;
     const span = btn?.querySelector('span');
     if (!span) return;
-    const active = !!document.fullscreenElement;
+    const active = !!this._getFullscreenElement();
+    const previous = this._fullscreenActive;
+    this._fullscreenActive = active;
     const expand = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
     const compress = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
     span.innerHTML = active ? compress : expand;
     btn.setAttribute('aria-pressed', String(active));
+    btn.setAttribute('aria-label', active ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)');
     btn.title = active ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+    if (previous !== undefined && previous !== active) {
+      this.announce(active ? 'Entered fullscreen.' : 'Exited fullscreen.');
+    }
   }
 
   getFlash()               { return this.dom.flash; }
@@ -566,7 +642,7 @@ export class App {
  * - A -3 dB limiter guarantees no one-shot spikes.
  *
  * API:
- *   unlock() / toggleMute() / play(name, options)
+ *   unlock() / toggleMute() / play(name, options) / suspend() / resume()
  *   startAmbience(name) / stopAmbience(name, fade) / stopAllAmbience(fade)
  *   setAmbiencePan(name, -1..1) / setAmbienceLevel(name, 0..2)
  *   dispose()
@@ -647,7 +723,13 @@ export class AudioManager {
 
   // ── One-shot sounds ───────────────────────────────────
   async play(name, options = {}) {
-    if (!this.ready || this.muted) return;
+    if (!this.ready || this.muted || !this.ctx || this.ctx.state === 'closed') return;
+    // Resume from browser-initiated suspension only while visible. During a
+    // tab switch, never queue a burst of stale one-shots for playback later.
+    if (this.ctx.state !== 'running') {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.ctx.resume().catch(() => {});
+    }
     try {
       switch (name) {
         case 'startRise':      return this._startRise(options);
@@ -1096,6 +1178,8 @@ export class AudioManager {
   }
 
   _birdChirp(dest = null) {
+    if (!this.ctx || this.ctx.state !== 'running' ||
+        (typeof document !== 'undefined' && document.hidden)) return;
     const t0 = this.ctx.currentTime;
     const out = dest || this._out((Math.random() - 0.5) * 1.1);
     const notes = 2 + Math.floor(Math.random() * 3);
@@ -1229,6 +1313,16 @@ export class AudioManager {
     return this._wrapAmbience({
       sources, gain: env, panner, base: 0.05,
     });
+  }
+
+  // ── Visibility (tab switch) ───────────────────────────
+  suspend() {
+    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+  }
+  resume() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   // ── Cleanup ───────────────────────────────────────────
@@ -1399,7 +1493,7 @@ export function createBee() {
     wingPhase += dt * 55;
     hoverPhase += dt * 2.5;
 
-    const flap = hovering ? Math.sin(wingPhase) * 0.95 : 0;
+    const flap = Math.sin(wingPhase) * (hovering ? 0.95 : 0.7);
     for (const w of wingsL) w.rotation.z = -0.35 + flap * 0.85;
     for (const w of wingsR) w.rotation.z =  0.35 + flap * 0.85;
 
@@ -1442,6 +1536,8 @@ import { createBee } from './beeModel.js';
 import { createBird } from './birdModel.js';
 import { createFarmer, createWorker, createExcavator } from './humanActivityModels.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 
@@ -1527,7 +1623,8 @@ export class BiomesScene {
     const sun = new THREE.DirectionalLight(0xfff1c8, 1.3);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 40;
     sun.shadow.camera.left = -12;
@@ -2042,7 +2139,7 @@ export class BiomesScene {
     }
 
     // Nutrient particles — small glowing spheres
-    const nutrientCount = 20;
+    const nutrientCount = Math.max(1, Math.round(20 * getQuality().particleScale));
     const nutrientGeo = new THREE.SphereGeometry(0.04, 5, 4);
     const nutrientMat = new THREE.MeshBasicMaterial({
       color: 0xf0ff5a,
@@ -2050,7 +2147,9 @@ export class BiomesScene {
       opacity: 0.85,
     });
     const nutrientInst = new THREE.InstancedMesh(nutrientGeo, nutrientMat, nutrientCount);
-    nutrientInst.frustumCulled = false;
+    // Nutrients stay inside the soil cutaway — static bounds allow culling
+    nutrientInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.6);
+    nutrientInst.frustumCulled = true;
     const nutrientData = [];
     const dummy = new THREE.Object3D();
     for (let i = 0; i < nutrientCount; i++) {
@@ -2306,20 +2405,11 @@ export class BiomesScene {
   // ── Label helpers ────────────────────────────────────
 
   _addSectionLabel(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#faf5e8';
-    ctx.font = '600 40px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '4px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      font: '600 40px "Inter", system-ui, sans-serif',
+      color: '#faf5e8',
+      letterSpacing: '4px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.5, 0.65);
     const mesh = new THREE.Mesh(geo, mat);
@@ -2328,20 +2418,12 @@ export class BiomesScene {
   }
 
   _addSectionSubtitle(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#d8cfb8';
-    ctx.font = '500 26px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '2px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      height: 64,
+      font: '500 26px "Inter", system-ui, sans-serif',
+      color: '#d8cfb8',
+      letterSpacing: '2px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.0, 0.5);
     const mesh = new THREE.Mesh(geo, mat);
@@ -3567,6 +3649,8 @@ import { createDeer } from './deerModel.js';
 import { createTiger } from './tigerModel.js';
 import { createDinosaur } from './dinosaurModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 import { createContactShadow } from './contactShadow.js';
@@ -3646,7 +3730,8 @@ export class EnergyFlowScene {
     const sun = new THREE.DirectionalLight(0xfff4dd, 1.25);
     sun.position.set(18, 30, 14);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 80;
     sun.shadow.camera.left = -25;
@@ -3750,26 +3835,11 @@ export class EnergyFlowScene {
   }
 
   _makeLabelTexture(text) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.fillStyle = '#3a3226';
-    ctx.font = '600 40px "Inter", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.letterSpacing = '6px';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    return tex;
+    return getLabelTexture(text, {
+      font: '600 40px "Inter", system-ui, sans-serif',
+      color: '#3a3226',
+      letterSpacing: '6px',
+    });
   }
 
   // ── Plants on the bottom tier ─────────────────────────
@@ -3911,15 +3981,17 @@ export class EnergyFlowScene {
 
     this.audioManager.play('transition');
 
-    // Slight sway on all plants
+    // Slight sway on all plants — tracked so exit() can kill the
+    // infinite tweens (otherwise GSAP pins the plant objects forever)
+    this._swayTweens = [];
     for (const p of this.plants) {
-      gsap.to(p.group.rotation, {
+      this._swayTweens.push(gsap.to(p.group.rotation, {
         z: 0.05,
         duration: 1.5,
         ease: 'sine.inOut',
         yoyo: true,
         repeat: -1,
-      });
+      }));
     }
 
     await delay(2000);
@@ -4442,6 +4514,8 @@ export class EnergyFlowScene {
 
   async exit() {
     this.anim.killAll();
+    for (const tw of this._swayTweens || []) tw.kill();
+    this._swayTweens = [];
     this.audioManager.stopAllAmbience();
 
     // Remove DOM labels
@@ -4519,6 +4593,7 @@ export class EnergyFlowScene {
 
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+import { getQuality } from './qualityManager.js';
 import {
   createBushGeometry,
   createGrassTuftGeometry,
@@ -4746,6 +4821,8 @@ export function createForest({
   mountainFlattenRadius = 40,
   treeCount = 240,
 } = {}) {
+  const q = getQuality();
+  treeCount = Math.round(treeCount * q.foliageScale);
   const group = new THREE.Group();
   const rng = (() => {
     let s = seed;
@@ -4864,7 +4941,7 @@ export function createForest({
 
   // ── Bushes (instanced) ────────────────────────────────
   const bushGeo = createBushGeometry(rng);
-  const BUSH_COUNT = 180;
+  const BUSH_COUNT = Math.round(180 * q.foliageScale);
   const bushInst = new THREE.InstancedMesh(bushGeo, foliageMat, BUSH_COUNT);
   bushInst.frustumCulled = false;
   bushInst.castShadow = true;
@@ -4901,7 +4978,7 @@ export function createForest({
     roughness: 0.9,
   });
   applyWindShader(grassMat, windUniform);
-  const GRASS_COUNT = 900;
+  const GRASS_COUNT = Math.round(900 * q.foliageScale);
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_COUNT);
   grassInst.frustumCulled = false;
   grassInst.castShadow = false;
@@ -4934,7 +5011,7 @@ export function createForest({
 
   // ── Ferns ─────────────────────────────────────────────
   const fernGeo = createFernGeometry(rng);
-  const FERN_COUNT = 140;
+  const FERN_COUNT = Math.round(140 * q.foliageScale);
   const fernInst = new THREE.InstancedMesh(fernGeo, foliageMat, FERN_COUNT);
   fernInst.frustumCulled = false;
   fernInst.castShadow = false;
@@ -4968,7 +5045,7 @@ export function createForest({
   const flowerInsts = [];
   for (const colorHex of flowerColors) {
     const fGeo = createFlowerGeometry(colorHex, rng);
-    const COUNT = 60;
+    const COUNT = Math.round(60 * q.foliageScale);
     const inst = new THREE.InstancedMesh(fGeo, foliageMat, COUNT);
     inst.frustumCulled = false;
     inst.castShadow = false;
@@ -5000,7 +5077,7 @@ export function createForest({
 
   // ── Pebbles / small rocks ─────────────────────────────
   const pebbleGeo = createPebbleGeometry(rng);
-  const PEBBLE_COUNT = 120;
+  const PEBBLE_COUNT = Math.round(120 * q.foliageScale);
   const pebbleMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -5026,6 +5103,17 @@ export function createForest({
     group.add(pebbleInst);
   }
 
+  // Correct manual bounds → real frustum culling for every instanced mesh.
+  // (Hidden skip-instances sit at y=-1000 with scale 0, so auto-bounds
+  // would be useless — the forest never exceeds this sphere.)
+  const forestBounds = new THREE.Sphere(new THREE.Vector3(0, 8, 0), size * 0.72 + 16);
+  group.traverse((o) => {
+    if (o.isInstancedMesh) {
+      o.boundingSphere = forestBounds.clone();
+      o.frustumCulled = true;
+    }
+  });
+
   // ── Public API ────────────────────────────────────────
   return {
     group,
@@ -5036,6 +5124,7 @@ export function createForest({
     },
 
     dispose() {
+      group.traverse((o) => { if (o.isInstancedMesh && o.dispose) o.dispose(); });
       terrainGeo.dispose();
       terrainMat.dispose();
       foliageMat.dispose();
@@ -5074,6 +5163,8 @@ import gsap from 'gsap';
 import { createIndiaMap } from './indiaMap.js';
 import { createBird } from './birdModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 
@@ -5530,7 +5621,8 @@ export class GeographyScene {
     const sun = new THREE.DirectionalLight(0xfff4dd, 1.2);
     sun.position.set(12, 20, 12);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 60;
     sun.shadow.camera.left = -15;
@@ -5699,11 +5791,13 @@ export class GeographyScene {
     this.dioramas.push({ group: g, update: (dt) => yak.update(dt) });
 
     // Snow particles — instanced small spheres drifting down
-    const count = 200;
+    const count = Math.round(200 * getQuality().particleScale);
     const snowGeo = new THREE.SphereGeometry(0.04, 4, 3);
     const snowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const snowInst = new THREE.InstancedMesh(snowGeo, snowMat, count);
-    snowInst.frustumCulled = false;
+    // Snow never leaves this local volume — static bounds allow culling
+    snowInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.5, 0), 5.5);
+    snowInst.frustumCulled = true;
     const snowData = [];
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
@@ -5954,20 +6048,11 @@ export class GeographyScene {
   }
 
   _addRegionLabel(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#2a241a';
-    ctx.font = '600 48px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '5px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      font: '600 48px "Inter", system-ui, sans-serif',
+      color: '#2a241a',
+      letterSpacing: '5px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.5, 0.7);
     const mesh = new THREE.Mesh(geo, mat);
@@ -5976,20 +6061,12 @@ export class GeographyScene {
   }
 
   _addRegionSubtitle(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#6a5a3a';
-    ctx.font = '500 28px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '2px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      height: 64,
+      font: '500 28px "Inter", system-ui, sans-serif',
+      color: '#6a5a3a',
+      letterSpacing: '2px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(2.4, 0.4);
     const mesh = new THREE.Mesh(geo, mat);
@@ -6497,27 +6574,27 @@ export function createExcavator() {
 
   <!-- ───────────── HUD : CONTROLS (top-right) ───────────── -->
   <div id="hud-controls" class="hud hidden">
-  <button id="btn-mute" class="icon-btn" type="button" title="Mute (M)" aria-label="Toggle mute" aria-pressed="false">
+  <button id="btn-mute" class="icon-btn" type="button" title="Mute (M)" aria-label="Toggle mute (M)" aria-keyshortcuts="M" aria-pressed="false">
     <span id="icon-mute" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg></span>
   </button>
-  <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation">
+  <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation (R)" aria-keyshortcuts="R ArrowLeft" aria-describedby="keyboard-shortcuts">
     <span aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span>
   </button>
-  <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen">
+  <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen (F)" aria-keyshortcuts="F">
     <span aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>
   </button>
 </div>
 
   <!-- ───────────── OPENING : START SCREEN (pure black, one white button) ───────────── -->
   <div id="start-screen" class="overlay-screen">
-    <button id="btn-start" class="minimal-btn light" type="button">
+    <button id="btn-start" class="minimal-btn light" type="button" aria-describedby="keyboard-shortcuts">
       <span class="btn-label">START</span>
     </button>
   </div>
 
   <!-- ───────────── OPENING : EXPLORE SCREEN (pure white, one black button) ───────────── -->
   <div id="explore-screen" class="overlay-screen hidden">
-    <button id="btn-explore" class="minimal-btn dark" type="button">
+    <button id="btn-explore" class="minimal-btn dark" type="button" aria-describedby="keyboard-shortcuts">
       <span class="btn-label">EXPLORE</span>
     </button>
   </div>
@@ -6526,13 +6603,18 @@ export function createExcavator() {
   <div id="flash-overlay" aria-hidden="true"></div>
 
   <!-- ───────────── PERSISTENT TAP BUTTON (bottom-right) ───────────── -->
-  <button id="btn-tap" class="tap-btn hidden" type="button" aria-label="Tap to continue">
+  <button id="btn-tap" class="tap-btn hidden" type="button" aria-label="Tap to continue" aria-keyshortcuts="Space ArrowRight" aria-describedby="keyboard-shortcuts">
     <span class="tap-main">TAP</span>
     <span class="tap-hint">Space / →</span>
   </button>
 
+  <!-- Accessible keyboard instructions and live status regions -->
+  <p id="keyboard-shortcuts" class="sr-only">Keyboard shortcuts: Space or Right Arrow advances when TAP is active; Left Arrow or R replays; M toggles mute; F toggles fullscreen. Use Tab and Enter or Space to activate START, EXPLORE, TAP, and controls.</p>
+  <div id="screen-reader-announcements" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
+
   <!-- ───────────── IDLE KEYBOARD HINT (desktop only, auto-hides) ───────────── -->
-  <div id="kbd-hint" aria-hidden="true">Space / → advance &nbsp;·&nbsp; R replay &nbsp;·&nbsp; M mute &nbsp;·&nbsp; F fullscreen</div>
+  <div id="kbd-hint" aria-hidden="true">Space / → advance &nbsp;·&nbsp; ← / R replay &nbsp;·&nbsp; M mute &nbsp;·&nbsp; F fullscreen</div>
 
   <!-- ───────────── BOOT ───────────── -->
   <script type="module" src="./main.js"></script>
@@ -6872,17 +6954,19 @@ export class InputController {
 
   _onKeyDown(e) {
     const t = e.target;
-    // Never hijack keys while the user is typing in a field
+    // Never hijack keys while typing or while a browser modifier is held.
     if (
       t &&
-      (t.tagName === 'INPUT' ||
-        t.tagName === 'TEXTAREA' ||
-        t.isContentEditable)
-    ) {
-      return;
-    }
+      (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+    ) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
 
     const key = e.key;
+    const control = t?.closest?.('button, a, select, [role="button"]');
+    // Preserve native Space/Right Arrow activation/navigation on controls.
+    // TAP remains the single advance control; Left Arrow remains a global replay.
+    if (control && control.id !== 'btn-tap' &&
+        [' ', 'Spacebar', 'ArrowRight'].includes(key)) return;
 
     if (key === ' ' || key === 'Spacebar' || key === 'ArrowRight') {
       e.preventDefault();
@@ -6905,6 +6989,60 @@ export class InputController {
     this._handlers.clear();
   }
 }
+
+===== labelFactory.js =====
+/**
+ * THE LIVING PLANET — labelFactory.js
+ * Cached canvas label textures. One texture per unique text+style,
+ * shared across scenes (userData.shared survives disposeObject).
+ * Redraws once web fonts finish loading so labels never stay on
+ * the fallback face.
+ */
+import * as THREE from 'three';
+
+const _cache = new Map();
+
+export function getLabelTexture(text, {
+  width = 512,
+  height = 96,
+  font = '600 40px "Inter", system-ui, sans-serif',
+  color = '#faf5e8',
+  letterSpacing = '4px',
+} = {}) {
+  const key = `${text}|${width}|${height}|${font}|${color}|${letterSpacing}`;
+  if (_cache.has(key)) return _cache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  const draw = () => {
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = color;
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.letterSpacing = letterSpacing;
+    ctx.fillText(text, width / 2, height / 2);
+  };
+  draw();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  tex.userData.shared = true;
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => { draw(); tex.needsUpdate = true; }).catch(() => {});
+  }
+
+  _cache.set(key, tex);
+  return tex;
+}
+
 
 ===== main.js =====
 /**
@@ -6992,6 +7130,7 @@ if (document.readyState === 'loading') {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import gsap from 'gsap';
+import { getQuality } from './qualityManager.js';
 
 // ── Geometry builders ──────────────────────────────────────
 
@@ -7176,7 +7315,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
   // ── Particle burst ────────────────────────────────────
 
   function spawnParticles() {
-    const COUNT = 250;
+    const COUNT = Math.round(250 * getQuality().particleScale);
     const pGeo = new THREE.IcosahedronGeometry(0.42, 0);
     const pMat = new THREE.MeshStandardMaterial({
       color: 0x5a5048,
@@ -7187,7 +7326,12 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
 
     particleMesh = new THREE.InstancedMesh(pGeo, pMat, COUNT);
     particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    particleMesh.frustumCulled = false;
+    // The burst expands roughly 70 units from the peak and falls back down.
+    particleMesh.boundingSphere = new THREE.Sphere(
+      group.position.clone().add(new THREE.Vector3(0, 18, 0)),
+      100
+    );
+    particleMesh.frustumCulled = true;
     particleMesh.castShadow = false;
     particleMesh.receiveShadow = false;
 
@@ -7306,6 +7450,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
     if (!anyAlive && particleElapsed > 4.5) {
       // All particles finished — clean up
       particleMesh.parent?.remove(particleMesh);
+      particleMesh.dispose?.();
       particleMesh.geometry.dispose();
       particleMesh.material.dispose();
       particleMesh = null;
@@ -7323,6 +7468,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
   function dispose() {
     if (particleMesh) {
       particleMesh.parent?.remove(particleMesh);
+      particleMesh.dispose?.();
       particleMesh.geometry.dispose();
       particleMesh.material.dispose();
       particleMesh = null;
@@ -7363,6 +7509,7 @@ import * as THREE from 'three';
 import { createForest } from './forestModel.js';
 import { createMountain } from './mountainModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
 import { delay } from './animationHelpers.js';
 
 // Camera / framing constants (well-composed aerial angle)
@@ -7409,7 +7556,8 @@ export class OpeningScene {
     sun.position.set(70, 110, 50);
     sun.target.position.set(0, 0, -20);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 300;
     sun.shadow.camera.left = -110;
@@ -7793,8 +7941,23 @@ export class PresentationController {
       // Now the presenter can trigger the mountain disappearance
       this.app.setTapVisible(true);
       this.app.setTapEnabled(true);
+      this.app.dom.btnTap.focus({ preventScroll: true });
+      this.app.announce('Opening scene ready. Press Space or Right Arrow, or activate TAP, to continue.');
     } catch (err) {
       console.error('[PresentationController] startPresentation failed:', err);
+      this._showError('Could not start the opening scene. Select Start to try again.');
+      this.app.setFlashOpacity(0);
+      this.app.setTapVisible(false);
+      this.app.showStartScreen();
+      const startButton = this.app.dom.btnStart;
+      if (startButton) {
+        gsap.set(startButton, { clearProps: 'transform,filter,boxShadow' });
+        const label = startButton.querySelector('.btn-label');
+        if (label) gsap.set(label, { clearProps: 'opacity' });
+      }
+      this.started = false;
+      this.sceneKey = null;
+      this.stepIndex = 0;
     } finally {
       this.busy = false;
     }
@@ -7831,8 +7994,25 @@ export class PresentationController {
       // TAP becomes active
       this.app.setTapVisible(true);
       this.app.setTapEnabled(true);
+      this.app.dom.btnTap.focus({ preventScroll: true });
+      this.app.announce('Energy Flow scene. Step one of six. Press Space or Right Arrow to continue.');
     } catch (err) {
       console.error('[PresentationController] explore failed:', err);
+      this._showError('Could not open Energy Flow. Select Explore to retry, or press R to restart.');
+      this.sceneKey = 'opening';
+      this.stepIndex = SCENE_FLOW.opening.steps.length;
+      this.app.hideExploreScreen();
+      const exploreButton = this.app.dom.btnExplore;
+      if (exploreButton) {
+        gsap.set(exploreButton, { clearProps: 'transform,filter,boxShadow' });
+        const label = exploreButton.querySelector('.btn-label');
+        if (label) gsap.set(label, { clearProps: 'opacity' });
+      }
+      this.app.setFlashColor('#ffffff');
+      this.app.setFlashOpacity(0);
+      this.app.showExploreScreen();
+      this.app.setTapVisible(false);
+      exploreButton?.focus({ preventScroll: true });
     } finally {
       this.busy = false;
     }
@@ -7849,7 +8029,10 @@ export class PresentationController {
     if (!flow) return;
 
     const scene = this.sceneManager.getActiveScene();
-    if (!scene) return;
+    if (!scene) {
+      this._showError('The current scene is unavailable. Press R to restart.');
+      return;
+    }
 
     // If all steps in this scene are done, TAP advances to the next scene
     if (this.stepIndex >= flow.steps.length) {
@@ -7873,10 +8056,20 @@ export class PresentationController {
         await this._fadeToWhite(1.0);
         this.app.showExploreScreen();
         this.app.setTapVisible(false);
+        // Clear the white flash only after Explore is present underneath it;
+        // otherwise the opening sequence strands the button behind white.
+        await this._fadeFromFlash(0.9);
+        this.app.dom.btnExplore.focus({ preventScroll: true });
+        this.app.announce('Opening scene complete. The Explore button is now visible. Activate Explore to continue.');
         shouldReenableTap = false;
+      } else {
+        const sceneTitle = flow.title || 'Opening scene';
+        const readableStep = stepId.toLowerCase().replace(/_/g, ' ');
+        this.app.announce(`${sceneTitle}. ${readableStep}. Step ${this.stepIndex} of ${flow.steps.length} complete.`);
       }
     } catch (err) {
       console.error(`[PresentationController] step "${stepId}" failed:`, err);
+      this._showError('That step could not finish. Tap again to retry.');
     } finally {
       this.busy = false;
       if (
@@ -7898,6 +8091,11 @@ export class PresentationController {
 
   // ── Internal helpers ───────────────────────────────────
 
+  _showError(message) {
+    // The assertive live toast both displays and announces the failure.
+    this.app.showToast?.(message);
+  }
+
   _updateProgress() {
     const flow = SCENE_FLOW[this.sceneKey];
     if (!flow || flow.steps.length === 0) return;
@@ -7918,6 +8116,7 @@ export class PresentationController {
       // Presentation complete
       this.ended = true;
       this.app.setTapEnabled(false);
+      this.app.announce('Presentation complete. Press R to replay.');
       return;
     }
 
@@ -7938,8 +8137,14 @@ export class PresentationController {
       this.app.setSceneTitle(SCENE_FLOW[nextKey].title);
       this._updateProgress();
       this.app.setTapEnabled(true);
+      this.app.announce(`${SCENE_FLOW[nextKey].title}. Step one of ${SCENE_FLOW[nextKey].steps.length}.`);
     } catch (err) {
       console.error('[PresentationController] advance failed:', err);
+      this._showError(`Could not enter ${SCENE_FLOW[nextKey]?.title || 'the next scene'}. Press R to restart.`);
+      this.ended = true;
+      this.app.setTapVisible(false);
+      this.app.setTapEnabled(false);
+      this.app.setFlashOpacity(0);
     } finally {
       this.busy = false;
     }
@@ -8082,6 +8287,58 @@ export class PresentationController {
   }
 }
 
+===== qualityManager.js =====
+/**
+ * THE LIVING PLANET — qualityManager.js
+ * One-time device capability detection. Every scene and the renderer
+ * read the same cached tier so quality decisions are consistent:
+ *   high   → desktop, full DPR 2, 2048 shadows, full particle counts
+ *   medium → mobile / modest hardware, DPR 1.5, 1024 shadows, ~65%
+ *   low    → weak GPU / ≤3 cores / ≤2 GB, DPR 1, 1024 shadows, ~40%
+ */
+let _cached = null;
+
+export function detectQuality(gl = null) {
+  if (_cached) return _cached;
+
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const small = Math.min(screen.width, screen.height) < 820;
+  const mobile = coarse && small;
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 4;
+
+  let gpu = '';
+  try {
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+    }
+  } catch (e) { /* privacy-blocked — fall back to heuristics */ }
+
+  const weakGPU = /Mali-4|Mali-T[0-6]|Adreno \(TM\) [123]|PowerVR|Intel\(R\) HD Graphics [34]|SwiftShader|llvmpipe/i.test(gpu);
+
+  let tier = 'high';
+  if (weakGPU || cores <= 3 || mem <= 2) tier = 'low';
+  else if (mobile || cores <= 4 || mem <= 4) tier = 'medium';
+
+  _cached = {
+    tier,
+    mobile,
+    dpr: tier === 'low' ? 1
+      : tier === 'medium' ? Math.min(window.devicePixelRatio || 1, 1.5)
+      : Math.min(window.devicePixelRatio || 1, 2),
+    shadowMapSize: tier === 'high' ? 2048 : 1024,
+    foliageScale: tier === 'high' ? 1 : tier === 'medium' ? 0.65 : 0.4,
+    particleScale: tier === 'high' ? 1 : tier === 'medium' ? 0.6 : 0.35,
+  };
+  return _cached;
+}
+
+export function getQuality() {
+  return _cached || detectQuality(null);
+}
+
+
 ===== renderer.js =====
 /**
  * THE LIVING PLANET — renderer.js
@@ -8093,6 +8350,7 @@ export class PresentationController {
  */
 
 import * as THREE from 'three';
+import { detectQuality, getQuality } from './qualityManager.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -8118,6 +8376,22 @@ export class Renderer {
 
     this.renderer.setClearColor(0x000000, 1);
 
+    // Detect device tier once, from the real GL context
+    detectQuality(this.renderer.getContext());
+
+    // Context-loss safety: stop issuing GL calls until the browser restores
+    // the context, then rebuild the complete scene from a clean page state.
+    this._contextLost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      console.warn('[Renderer] WebGL context lost — waiting for restore.');
+    }, false);
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this._contextLost = false;
+      window.location.reload();
+    }, false);
+
     // ── Root scene ──────────────────────────────────────────
     // Each scene module adds/removes its own children here on enter/exit.
     // The scene keeps zero persistent children of its own so no stale
@@ -8140,7 +8414,7 @@ export class Renderer {
   _onResize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2); // cap at 2 for perf
+    const dpr = getQuality().dpr;
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -8151,6 +8425,7 @@ export class Renderer {
 
   /** Called once per frame by SceneManager. */
   render() {
+    if (this._contextLost) return;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -8246,7 +8521,7 @@ export class SceneManager {
       // Clear root scene of any leftover children
       // (safety net — scenes should clean up themselves, but if one
       // forgot, we don't want junk visible in the next scene)
-      this.renderer.scene.children.length = 0;
+      this.renderer.scene.clear();
 
       this.activeKey = key;
       this.activeScene = next;
@@ -8258,6 +8533,19 @@ export class SceneManager {
       return true;
     } catch (err) {
       console.error(`[SceneManager] Failed to switch to "${key}":`, err);
+      // enter() may have created some objects before rejecting. Give the
+      // scene a chance to release them, then detach any untracked leftovers.
+      try {
+        if (typeof next.exit === 'function') await next.exit();
+      } catch (cleanupErr) {
+        console.error(`[SceneManager] cleanup exit() error for "${key}":`, cleanupErr);
+      }
+      try {
+        if (typeof next.dispose === 'function') next.dispose();
+      } catch (cleanupErr) {
+        console.error(`[SceneManager] cleanup dispose() error for "${key}":`, cleanupErr);
+      }
+      this.renderer.scene.clear();
       this.activeKey = null;
       this.activeScene = null;
       return false;
@@ -8349,6 +8637,18 @@ html, body {
 }
 
 .hidden { display: none !important; }
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 /* ───────────── 3D STAGE ───────────── */
 #canvas-container { position: fixed; inset: 0; z-index: 0; }
@@ -8526,6 +8826,33 @@ html, body {
   opacity: 0;
   pointer-events: none;
   will-change: opacity;
+}
+
+.toast-region {
+  position: fixed;
+  z-index: 220;
+  top: max(18px, env(safe-area-inset-top));
+  left: 50%;
+  width: min(560px, calc(100vw - 32px));
+  padding: 14px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+  background: rgba(25, 21, 16, 0.94);
+  color: #fff8e9;
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.34);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -12px);
+  transition: opacity 180ms ease, transform 180ms ease, visibility 180ms;
+  pointer-events: none;
+}
+.toast-region.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
 }
 
 /* ───────────── PERSISTENT TAP BUTTON ───────────── */

@@ -19,6 +19,7 @@
 
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+import { getQuality } from './qualityManager.js';
 import {
   createBushGeometry,
   createGrassTuftGeometry,
@@ -246,6 +247,8 @@ export function createForest({
   mountainFlattenRadius = 40,
   treeCount = 240,
 } = {}) {
+  const q = getQuality();
+  treeCount = Math.round(treeCount * q.foliageScale);
   const group = new THREE.Group();
   const rng = (() => {
     let s = seed;
@@ -364,7 +367,7 @@ export function createForest({
 
   // ── Bushes (instanced) ────────────────────────────────
   const bushGeo = createBushGeometry(rng);
-  const BUSH_COUNT = 180;
+  const BUSH_COUNT = Math.round(180 * q.foliageScale);
   const bushInst = new THREE.InstancedMesh(bushGeo, foliageMat, BUSH_COUNT);
   bushInst.frustumCulled = false;
   bushInst.castShadow = true;
@@ -401,7 +404,7 @@ export function createForest({
     roughness: 0.9,
   });
   applyWindShader(grassMat, windUniform);
-  const GRASS_COUNT = 900;
+  const GRASS_COUNT = Math.round(900 * q.foliageScale);
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_COUNT);
   grassInst.frustumCulled = false;
   grassInst.castShadow = false;
@@ -434,7 +437,7 @@ export function createForest({
 
   // ── Ferns ─────────────────────────────────────────────
   const fernGeo = createFernGeometry(rng);
-  const FERN_COUNT = 140;
+  const FERN_COUNT = Math.round(140 * q.foliageScale);
   const fernInst = new THREE.InstancedMesh(fernGeo, foliageMat, FERN_COUNT);
   fernInst.frustumCulled = false;
   fernInst.castShadow = false;
@@ -468,7 +471,7 @@ export function createForest({
   const flowerInsts = [];
   for (const colorHex of flowerColors) {
     const fGeo = createFlowerGeometry(colorHex, rng);
-    const COUNT = 60;
+    const COUNT = Math.round(60 * q.foliageScale);
     const inst = new THREE.InstancedMesh(fGeo, foliageMat, COUNT);
     inst.frustumCulled = false;
     inst.castShadow = false;
@@ -500,7 +503,7 @@ export function createForest({
 
   // ── Pebbles / small rocks ─────────────────────────────
   const pebbleGeo = createPebbleGeometry(rng);
-  const PEBBLE_COUNT = 120;
+  const PEBBLE_COUNT = Math.round(120 * q.foliageScale);
   const pebbleMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -526,6 +529,17 @@ export function createForest({
     group.add(pebbleInst);
   }
 
+  // Correct manual bounds → real frustum culling for every instanced mesh.
+  // (Hidden skip-instances sit at y=-1000 with scale 0, so auto-bounds
+  // would be useless — the forest never exceeds this sphere.)
+  const forestBounds = new THREE.Sphere(new THREE.Vector3(0, 8, 0), size * 0.72 + 16);
+  group.traverse((o) => {
+    if (o.isInstancedMesh) {
+      o.boundingSphere = forestBounds.clone();
+      o.frustumCulled = true;
+    }
+  });
+
   // ── Public API ────────────────────────────────────────
   return {
     group,
@@ -536,6 +550,7 @@ export function createForest({
     },
 
     dispose() {
+      group.traverse((o) => { if (o.isInstancedMesh && o.dispose) o.dispose(); });
       terrainGeo.dispose();
       terrainMat.dispose();
       foliageMat.dispose();

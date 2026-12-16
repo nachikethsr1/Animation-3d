@@ -83,7 +83,7 @@ export class SceneManager {
       // Clear root scene of any leftover children
       // (safety net — scenes should clean up themselves, but if one
       // forgot, we don't want junk visible in the next scene)
-      this.renderer.scene.children.length = 0;
+      this.renderer.scene.clear();
 
       this.activeKey = key;
       this.activeScene = next;
@@ -95,6 +95,19 @@ export class SceneManager {
       return true;
     } catch (err) {
       console.error(`[SceneManager] Failed to switch to "${key}":`, err);
+      // enter() may have created some objects before rejecting. Give the
+      // scene a chance to release them, then detach any untracked leftovers.
+      try {
+        if (typeof next.exit === 'function') await next.exit();
+      } catch (cleanupErr) {
+        console.error(`[SceneManager] cleanup exit() error for "${key}":`, cleanupErr);
+      }
+      try {
+        if (typeof next.dispose === 'function') next.dispose();
+      } catch (cleanupErr) {
+        console.error(`[SceneManager] cleanup dispose() error for "${key}":`, cleanupErr);
+      }
+      this.renderer.scene.clear();
       this.activeKey = null;
       this.activeScene = null;
       return false;

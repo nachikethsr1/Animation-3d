@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { createForest } from './forestModel.js';
 import { createMountain } from './mountainModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
 import { delay } from './animationHelpers.js';
 
 // Camera / framing constants (well-composed aerial angle)
@@ -65,7 +66,8 @@ export class OpeningScene {
     sun.position.set(70, 110, 50);
     sun.target.position.set(0, 0, -20);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 300;
     sun.shadow.camera.left = -110;

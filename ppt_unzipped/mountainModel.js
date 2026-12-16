@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import gsap from 'gsap';
+import { getQuality } from './qualityManager.js';
 
 // ── Geometry builders ──────────────────────────────────────
 
@@ -198,7 +199,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
   // ── Particle burst ────────────────────────────────────
 
   function spawnParticles() {
-    const COUNT = 250;
+    const COUNT = Math.round(250 * getQuality().particleScale);
     const pGeo = new THREE.IcosahedronGeometry(0.42, 0);
     const pMat = new THREE.MeshStandardMaterial({
       color: 0x5a5048,
@@ -209,7 +210,12 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
 
     particleMesh = new THREE.InstancedMesh(pGeo, pMat, COUNT);
     particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    particleMesh.frustumCulled = false;
+    // The burst expands roughly 70 units from the peak and falls back down.
+    particleMesh.boundingSphere = new THREE.Sphere(
+      group.position.clone().add(new THREE.Vector3(0, 18, 0)),
+      100
+    );
+    particleMesh.frustumCulled = true;
     particleMesh.castShadow = false;
     particleMesh.receiveShadow = false;
 
@@ -328,6 +334,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
     if (!anyAlive && particleElapsed > 4.5) {
       // All particles finished — clean up
       particleMesh.parent?.remove(particleMesh);
+      particleMesh.dispose?.();
       particleMesh.geometry.dispose();
       particleMesh.material.dispose();
       particleMesh = null;
@@ -345,6 +352,7 @@ export function createMountain({ seed = 1, position = new THREE.Vector3() } = {}
   function dispose() {
     if (particleMesh) {
       particleMesh.parent?.remove(particleMesh);
+      particleMesh.dispose?.();
       particleMesh.geometry.dispose();
       particleMesh.material.dispose();
       particleMesh = null;

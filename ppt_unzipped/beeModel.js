@@ -153,7 +153,7 @@ export function createBee() {
     wingPhase += dt * 55;
     hoverPhase += dt * 2.5;
 
-    const flap = hovering ? Math.sin(wingPhase) * 0.95 : 0;
+    const flap = Math.sin(wingPhase) * (hovering ? 0.95 : 0.7);
     for (const w of wingsL) w.rotation.z = -0.35 + flap * 0.85;
     for (const w of wingsR) w.rotation.z =  0.35 + flap * 0.85;
 

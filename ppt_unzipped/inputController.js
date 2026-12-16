@@ -48,17 +48,19 @@ export class InputController {
 
   _onKeyDown(e) {
     const t = e.target;
-    // Never hijack keys while the user is typing in a field
+    // Never hijack keys while typing or while a browser modifier is held.
     if (
       t &&
-      (t.tagName === 'INPUT' ||
-        t.tagName === 'TEXTAREA' ||
-        t.isContentEditable)
-    ) {
-      return;
-    }
+      (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+    ) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
 
     const key = e.key;
+    const control = t?.closest?.('button, a, select, [role="button"]');
+    // Preserve native Space/Right Arrow activation/navigation on controls.
+    // TAP remains the single advance control; Left Arrow remains a global replay.
+    if (control && control.id !== 'btn-tap' &&
+        [' ', 'Spacebar', 'ArrowRight'].includes(key)) return;
 
     if (key === ' ' || key === 'Spacebar' || key === 'ArrowRight') {
       e.preventDefault();

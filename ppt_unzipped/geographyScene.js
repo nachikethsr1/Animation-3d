@@ -20,6 +20,8 @@ import gsap from 'gsap';
 import { createIndiaMap } from './indiaMap.js';
 import { createBird } from './birdModel.js';
 import { AnimationDirector } from './animationDirector.js';
+import { getQuality } from './qualityManager.js';
+import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 
@@ -476,7 +478,8 @@ export class GeographyScene {
     const sun = new THREE.DirectionalLight(0xfff4dd, 1.2);
     sun.position.set(12, 20, 12);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const SHADOW_SIZE = getQuality().shadowMapSize;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 60;
     sun.shadow.camera.left = -15;
@@ -645,11 +648,13 @@ export class GeographyScene {
     this.dioramas.push({ group: g, update: (dt) => yak.update(dt) });
 
     // Snow particles — instanced small spheres drifting down
-    const count = 200;
+    const count = Math.round(200 * getQuality().particleScale);
     const snowGeo = new THREE.SphereGeometry(0.04, 4, 3);
     const snowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const snowInst = new THREE.InstancedMesh(snowGeo, snowMat, count);
-    snowInst.frustumCulled = false;
+    // Snow never leaves this local volume — static bounds allow culling
+    snowInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.5, 0), 5.5);
+    snowInst.frustumCulled = true;
     const snowData = [];
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
@@ -900,20 +905,11 @@ export class GeographyScene {
   }
 
   _addRegionLabel(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#2a241a';
-    ctx.font = '600 48px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '5px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      font: '600 48px "Inter", system-ui, sans-serif',
+      color: '#2a241a',
+      letterSpacing: '5px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(3.5, 0.7);
     const mesh = new THREE.Mesh(geo, mat);
@@ -922,20 +918,12 @@ export class GeographyScene {
   }
 
   _addRegionSubtitle(group, text, x, y, z) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgba(0,0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#6a5a3a';
-    ctx.font = '500 28px "Inter", system-ui, sans-serif';
-    ctx.letterSpacing = '2px';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = getLabelTexture(text, {
+      height: 64,
+      font: '500 28px "Inter", system-ui, sans-serif',
+      color: '#6a5a3a',
+      letterSpacing: '2px',
+    });
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
     const geo = new THREE.PlaneGeometry(2.4, 0.4);
     const mesh = new THREE.Mesh(geo, mat);

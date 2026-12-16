@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import { detectQuality, getQuality } from './qualityManager.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -33,6 +34,22 @@ export class Renderer {
 
     this.renderer.setClearColor(0x000000, 1);
 
+    // Detect device tier once, from the real GL context
+    detectQuality(this.renderer.getContext());
+
+    // Context-loss safety: stop issuing GL calls until the browser restores
+    // the context, then rebuild the complete scene from a clean page state.
+    this._contextLost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      console.warn('[Renderer] WebGL context lost — waiting for restore.');
+    }, false);
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this._contextLost = false;
+      window.location.reload();
+    }, false);
+
     // ── Root scene ──────────────────────────────────────────
     // Each scene module adds/removes its own children here on enter/exit.
     // The scene keeps zero persistent children of its own so no stale
@@ -55,7 +72,7 @@ export class Renderer {
   _onResize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2); // cap at 2 for perf
+    const dpr = getQuality().dpr;
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -66,6 +83,7 @@ export class Renderer {
 
   /** Called once per frame by SceneManager. */
   render() {
+    if (this._contextLost) return;
     this.renderer.render(this.scene, this.camera);
   }
 
