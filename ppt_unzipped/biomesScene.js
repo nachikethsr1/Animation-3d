@@ -143,6 +143,9 @@ export class BiomesScene {
 
     // Ambience
     this.audioManager.startAmbience('forest');
+    // Faint buzz — the forest bees are visible, so they must be audible
+    this.audioManager.startAmbience('bee');
+    this.audioManager.setAmbienceLevel('bee', 0.4);
   }
 
   _buildForest() {
@@ -274,6 +277,9 @@ export class BiomesScene {
 
     this.activeSections = 'natural';
     this._buildNaturalSections();
+    // Pollination bee takes the spotlight — bring the buzz up
+    this.audioManager.startAmbience('bee');
+    this.audioManager.setAmbienceLevel('bee', 1);
 
     this._moveCamera(
       { pos: new THREE.Vector3(0, 5, 14), look: new THREE.Vector3(0, 2, 0) },
@@ -389,6 +395,12 @@ export class BiomesScene {
         }
 
         bee.setHovering(hovering);
+        // Spatial cue: the buzz follows the bee across the stereo field
+        {
+          const worldX = SECTION_X.left + bee.group.position.x;
+          this.audioManager.setAmbiencePan('bee', Math.max(-1, Math.min(1, worldX / 7)));
+          this.audioManager.setAmbienceLevel('bee', hovering ? 1 : 0.7);
+        }
         bee.group.position.x += (target.x - bee.group.position.x) * Math.min(1, dt * 4);
         bee.group.userData.baseY += (target.y - bee.group.userData.baseY) * Math.min(1, dt * 4);
         if (!hovering) {
@@ -683,6 +695,8 @@ export class BiomesScene {
     this.sectionGroups = [];
     this._updaters = [];
     this._clearDividers();
+    // Nature sounds hand over to the human world — buzz fades out
+    this.audioManager.stopAmbience('bee');
     this.activeSections = 'human';
     this._buildHumanSections();
     await delay(1500);

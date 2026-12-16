@@ -550,8 +550,15 @@ export class GeographyScene {
     );
 
     // ── Ambience ──────────────────────────────────────
+    // Three layered biome ambiences, panned across the triptych:
+    // Ladakh wind on the left, Chilika water centre, Ghats forest right.
     this.audioManager.startAmbience('wind');
+    this.audioManager.setAmbiencePan('wind', -0.5);
     this.audioManager.startAmbience('water');
+    this.audioManager.setAmbiencePan('water', 0.0);
+    this.audioManager.startAmbience('forest');
+    this.audioManager.setAmbiencePan('forest', 0.55);
+    this.audioManager.setAmbienceLevel('forest', 0.7);
 
     await delay(1800);
   }

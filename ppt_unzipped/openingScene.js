@@ -115,6 +115,9 @@ export class OpeningScene {
 
     // ── Ambience ───────────────────────────────────────
     this.audioManager.startAmbience('forest');
+    // High-altitude air layer under the forest — the aerial view breathes
+    this.audioManager.startAmbience('wind');
+    this.audioManager.setAmbienceLevel('wind', 0.5);
   }
 
   // ── TAP step ──────────────────────────────────────────

@@ -145,6 +145,9 @@ export class EnergyFlowScene {
     this._elapsed = 0;
 
     // No animals yet — they enter on TAP
+    // Barely-there air bed so the diagram space never feels dead
+    this.audioManager.startAmbience('wind');
+    this.audioManager.setAmbienceLevel('wind', 0.3);
   }
 
   // ── Pyramid geometry ──────────────────────────────────
@@ -446,7 +449,7 @@ export class EnergyFlowScene {
     this.deer.setGrazing(true);
 
     // Footstep ambience
-    this.audioManager.play('tapClick');
+    this.audioManager.play('step');
 
     await delay(1500);
   }
@@ -489,8 +492,8 @@ export class EnergyFlowScene {
     this.tiger.setCrouch(true);
     this.tiger.group.rotation.y = Math.PI; // face -Z
 
-    // Growl — synthesized via audioManager (tapClick is a soft cue)
-    this.audioManager.play('tapClick');
+    // Low synthesized growl as the tiger crouches
+    this.audioManager.play('growl');
 
     await delay(800);
 
@@ -583,8 +586,7 @@ export class EnergyFlowScene {
     // Bigger camera shake, roar
     await delay(300);
     this._shakeCamera(0.7, 1.8);
-    this.audioManager.play('flashImpact');
-
+    this.audioManager.play('roar');
     await this.dinosaur.roar();
 
     // Science note (unobtrusive HTML overlay)
