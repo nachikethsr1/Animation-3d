@@ -37,12 +37,16 @@ function mergeColored(parts) {
 
 // ── Shared material ─────────────────────────────────────────
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.92,
+  roughness: 0.82,
   metalness: 0.0,
+  sheen: 0.45,
+  sheenColor: new THREE.Color(0xc8a878),
+  sheenRoughness: 0.7,
 });
+MAT.userData.shared = true;
 
 // ── Part builders ───────────────────────────────────────────
 

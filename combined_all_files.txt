@@ -188,6 +188,10 @@ import { OpeningScene } from './openingScene.js';
 import { EnergyFlowScene } from './energyFlowScene.js';
 import { GeographyScene } from './geographyScene.js';
 import { BiomesScene } from './biomesScene.js';
+import gsap from 'gsap';
+
+const ICON_SOUND = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg>';
+const ICON_MUTED = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>';
 
 export class App {
   constructor() {
@@ -303,8 +307,10 @@ export class App {
   toggleMute() {
     const muted = this.audioManager.toggleMute();
     if (this.dom.iconMute) {
-      this.dom.iconMute.textContent = muted ? '🔇' : '🔊';
+      this.dom.iconMute.innerHTML = muted ? ICON_MUTED : ICON_SOUND;
     }
+    this.dom.btnMute.setAttribute('aria-pressed', String(muted));
+    this.dom.btnMute.title = muted ? 'Unmute (M)' : 'Mute (M)';
   }
 
   replay() {
@@ -324,19 +330,48 @@ export class App {
   // ── HUD API (called by PresentationController & scenes) ─
 
   showHUD() {
-    this.dom.hudTitle.classList.remove('hidden');
-    this.dom.hudProgress.classList.remove('hidden');
-    this.dom.hudControls.classList.remove('hidden');
+    const els = [this.dom.hudTitle, this.dom.hudProgress, this.dom.hudControls];
+    for (const el of els) el.classList.remove('hidden');
+    gsap.fromTo(
+      els,
+      { y: -18, opacity: 0 },
+      {
+        y: 0,
+        opacity: 1,
+        duration: 0.7,
+        ease: 'back.out(1.6)',
+        stagger: 0.08,
+        overwrite: 'auto',
+        clearProps: 'transform',
+      }
+    );
   }
-
   hideHUD() {
-    this.dom.hudTitle.classList.add('hidden');
-    this.dom.hudProgress.classList.add('hidden');
-    this.dom.hudControls.classList.add('hidden');
+    const els = [this.dom.hudTitle, this.dom.hudProgress, this.dom.hudControls];
+    gsap.killTweensOf(els);
+    for (const el of els) el.classList.add('hidden');
   }
 
   setSceneTitle(title) {
-    this.dom.sceneTitleText.textContent = title || '';
+    const el = this.dom.sceneTitleText;
+    const next = title || '';
+    if (el.textContent === next) return;
+    gsap.killTweensOf(el);
+    if (!el.textContent) {
+      el.textContent = next;
+      gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power3.out' });
+      return;
+    }
+    gsap.to(el, {
+      opacity: 0,
+      y: -8,
+      duration: 0.22,
+      ease: 'power2.in',
+      onComplete: () => {
+        el.textContent = next;
+        gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' });
+      },
+    });
   }
 
   setProgress(fraction, label = '') {
@@ -805,12 +840,15 @@ export class AudioManager {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.75,
+  roughness: 0.55,
   metalness: 0.05,
+  clearcoat: 0.35,
+  clearcoatRoughness: 0.5,
 });
+MAT.userData.shared = true;
 
 const WING_MAT = new THREE.MeshStandardMaterial({
   color: 0xdce8f2,
@@ -821,6 +859,7 @@ const WING_MAT = new THREE.MeshStandardMaterial({
   side: THREE.DoubleSide,
   depthWrite: false,
 });
+WING_MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -938,8 +977,7 @@ export function createBee() {
   let wingPhase = 0;
   let hoverPhase = 0;
   let hovering = true;
-  const baseY = 0;
-  group.userData.baseY = baseY;
+  group.userData.baseY = group.userData.baseY ?? 0;
 
   function update(dt) {
     wingPhase += dt * 55;
@@ -950,7 +988,7 @@ export function createBee() {
     for (const w of wingsR) w.rotation.z =  0.35 + flap * 0.85;
 
     if (hovering) {
-      group.position.y = baseY + Math.sin(hoverPhase) * 0.04;
+      group.position.y = (group.userData.baseY ?? 0) + Math.sin(hoverPhase) * 0.04;
       group.rotation.z = Math.sin(hoverPhase * 0.7) * 0.04;
     }
   }
@@ -988,14 +1026,19 @@ import { createBee } from './beeModel.js';
 import { createBird } from './birdModel.js';
 import { createFarmer, createWorker, createExcavator } from './humanActivityModels.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
 
 const BG_COLOR = 0x1a1e14;
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.9,
+  roughness: 0.85,
+  sheen: 0.2,
+  sheenColor: new THREE.Color(0x9ab86a),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -1065,7 +1108,7 @@ export class BiomesScene {
     scene.fog = new THREE.FogExp2(BG_COLOR, 0.03);
 
     // Lights
-    const sun = new THREE.DirectionalLight(0xfff1c8, 1.2);
+    const sun = new THREE.DirectionalLight(0xfff1c8, 1.3);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -1077,12 +1120,21 @@ export class BiomesScene {
     sun.shadow.camera.bottom = -12;
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.3;
+    sun.target.position.set(0, 1.5, 0);
 
-    const hemi = new THREE.HemisphereLight(0x8fb4d8, 0x3a4a2a, 0.6);
+    // Cool rim + warm bounce lift the dark stage
+    const rim = new THREE.DirectionalLight(0x86b0ff, 0.6);
+    rim.position.set(-12, 14, -10);
+    rim.target.position.set(0, 2, 0);
+    const bounce = new THREE.DirectionalLight(0xff9a5a, 0.22);
+    bounce.position.set(6, 3, 12);
+    bounce.target.position.set(0, 2, 0);
+
+    const hemi = new THREE.HemisphereLight(0x8fb4d8, 0x3a4a2a, 0.65);
     const ambient = new THREE.AmbientLight(0xffffff, 0.2);
 
-    scene.add(sun, hemi, ambient);
-    this.lights = [sun, hemi, ambient];
+    scene.add(sun, sun.target, rim, rim.target, bounce, bounce.target, hemi, ambient);
+    this.lights = [sun, sun.target, rim, rim.target, bounce, bounce.target, hemi, ambient];
 
     // Forest
     this._buildForest();
@@ -1170,9 +1222,10 @@ export class BiomesScene {
     for (let i = 0; i < 3; i++) {
       const bee = createBee();
       bee.group.position.set(-3 + i * 3, 1.0, 0.7);
+      bee.group.userData.baseY = 1.0;
       bee.group.scale.setScalar(1.5);
       g.add(bee.group);
-      bees.push({ bee, phase: i * 2 });
+      bees.push({ bee, phase: i * 2, origin: new THREE.Vector3(-3 + i * 3, 1.0, 0.7) });
     }
 
     // Birds — 2 flying around
@@ -1194,8 +1247,8 @@ export class BiomesScene {
       update: (dt, elapsed) => {
         for (const b of bees) {
           b.phase += dt * 0.8;
-          b.bee.group.position.x = -3 + b.phase % 6 - 3 + 3; // simple drift
-          b.bee.group.position.x = -3 + ((b.phase % 1) * 6);
+          b.bee.group.position.x = b.origin.x + Math.sin(b.phase * 0.7) * 1.5;
+          b.bee.group.position.z = b.origin.z + Math.cos(b.phase * 0.5) * 0.45;
           b.bee.update(dt);
         }
         for (const b of birds) {
@@ -1288,6 +1341,7 @@ export class BiomesScene {
     // Bee
     const bee = createBee();
     bee.group.position.set(-1.0, 1.5, 0.5);
+    bee.group.userData.baseY = 1.5;
     bee.group.scale.setScalar(2.0);
     g.add(bee.group);
 
@@ -1342,7 +1396,10 @@ export class BiomesScene {
 
         bee.setHovering(hovering);
         bee.group.position.x += (target.x - bee.group.position.x) * Math.min(1, dt * 4);
-        bee.group.position.y += (target.y - bee.group.position.y) * Math.min(1, dt * 4);
+        bee.group.userData.baseY += (target.y - bee.group.userData.baseY) * Math.min(1, dt * 4);
+        if (!hovering) {
+          bee.group.position.y += (target.y - bee.group.position.y) * Math.min(1, dt * 4);
+        }
         bee.group.position.z += (target.z - bee.group.position.z) * Math.min(1, dt * 4);
         bee.update(dt);
       },
@@ -1621,30 +1678,19 @@ export class BiomesScene {
   // ── Human activity sections ──────────────────────────
 
   async _showHumanActivities() {
-    // Slide out natural sections
     for (const g of this.sectionGroups) {
       gsap.to(g.position, { y: -10, duration: 0.7, ease: 'power2.in' });
     }
     await delay(800);
-
-    // Cleanup natural sections
     for (const g of this.sectionGroups) {
       this.renderer.scene.remove(g);
-      g.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(g);
     }
     this.sectionGroups = [];
     this._updaters = [];
-    // Keep only updater added by human activities below
-
+    this._clearDividers();
     this.activeSections = 'human';
     this._buildHumanSections();
-
     await delay(1500);
   }
 
@@ -1799,7 +1845,17 @@ export class BiomesScene {
     this._addSectionSubtitle(g, 'Machinery alters the landscape', 0, 2.85, 0);
   }
 
+  _clearDividers() {
+    if (!this._dividers) return;
+    for (const d of this._dividers) {
+      this.renderer.scene.remove(d);
+      disposeObject(d);
+    }
+    this._dividers = [];
+  }
+
   _buildSectionDividers() {
+    this._clearDividers();
     const mat = new THREE.MeshBasicMaterial({
       color: 0x3a3228,
       transparent: true,
@@ -1812,7 +1868,6 @@ export class BiomesScene {
       mesh.position.set(xPos, 2.4, 0.05);
       mesh.rotation.z = 0.12;
       this.renderer.scene.add(mesh);
-      // Track dividers to remove later
       if (!this._dividers) this._dividers = [];
       this._dividers.push(mesh);
     }
@@ -1828,7 +1883,8 @@ export class BiomesScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#faf5e8';
-    ctx.font = 'bold 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 40px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '4px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -1849,7 +1905,8 @@ export class BiomesScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#d8cfb8';
-    ctx.font = 'italic 28px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '500 26px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '2px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -1869,23 +1926,21 @@ export class BiomesScene {
     this._cameraTarget.look.copy(target.look);
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
     camera.lookAt(this._cameraLook);
-
     for (const u of this._updaters) {
       if (u.update) u.update(dt, this._elapsed);
     }
@@ -1894,49 +1949,22 @@ export class BiomesScene {
   async exit() {
     this.anim.killAll();
     this.audioManager.stopAllAmbience();
-
-    // Remove sections
     for (const g of this.sectionGroups) {
       this.renderer.scene.remove(g);
-      g.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(g);
     }
     this.sectionGroups = [];
-
-    // Remove dividers
-    if (this._dividers) {
-      for (const d of this._dividers) {
-        this.renderer.scene.remove(d);
-        d.geometry.dispose();
-        d.material.dispose();
-      }
-      this._dividers = [];
-    }
-
-    // Remove forest group
+    this._clearDividers();
     if (this.forestGroup) {
       this.renderer.scene.remove(this.forestGroup);
-      this.forestGroup.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(this.forestGroup);
       this.forestGroup = null;
     }
-
-    // Remove lights
     for (const l of this.lights) {
       this.renderer.scene.remove(l);
+      if (l.target && l.target !== l) this.renderer.scene.remove(l.target);
     }
     this.lights = [];
-
     this._updaters = [];
     this.renderer.scene.fog = null;
     this.renderer.scene.background = null;
@@ -1958,11 +1986,15 @@ export class BiomesScene {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.85,
+  roughness: 0.8,
+  sheen: 0.35,
+  sheenColor: new THREE.Color(0xe8d8b8),
+  sheenRoughness: 0.7,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -2121,6 +2153,45 @@ export function createBird({
   };
 }
 
+===== contactShadow.js =====
+/**
+ * THE LIVING PLANET — contactShadow.js
+ * Soft baked contact shadow (shared radial texture) that grounds
+ * hero animals on the pyramid tiers.
+ */
+import * as THREE from 'three';
+
+let _mat = null;
+
+function shadowMaterial() {
+  if (_mat) return _mat;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(20,16,10,0.38)');
+  g.addColorStop(0.55, 'rgba(20,16,10,0.16)');
+  g.addColorStop(1, 'rgba(20,16,10,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.userData.shared = true;
+  _mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  _mat.userData.shared = true;
+  return _mat;
+}
+
+export function createContactShadow(radius = 1) {
+  const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, shadowMaterial());
+  mesh.position.y = 0.015;
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+
 ===== deerModel.js =====
 /**
  * THE LIVING PLANET — deerModel.js
@@ -2161,12 +2232,16 @@ function mergeColored(parts) {
 
 // ── Shared material ─────────────────────────────────────────
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.92,
+  roughness: 0.82,
   metalness: 0.0,
+  sheen: 0.45,
+  sheenColor: new THREE.Color(0xc8a878),
+  sheenRoughness: 0.7,
 });
+MAT.userData.shared = true;
 
 // ── Part builders ───────────────────────────────────────────
 
@@ -2489,12 +2564,15 @@ export function createDeer() {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.86,
+  roughness: 0.8,
   metalness: 0.02,
+  clearcoat: 0.12,
+  clearcoatRoughness: 0.75,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -2915,7 +2993,7 @@ export function createDinosaur() {
     headGroup.rotation.x = -state.jawOpen * 0.18;
 
     // Whole body lifts and pitches back slightly
-    group.position.y = state.bodyLift * 0.15;
+    group.position.y = (group.userData.baseY ?? 0) + state.bodyLift * 0.15;
 
     // Roar shake — apply small random offset to head
     if (state.roarShake > 0.001) {
@@ -3010,6 +3088,31 @@ export function createDinosaur() {
   };
 }
 
+===== disposeUtils.js =====
+/**
+ * THE LIVING PLANET — disposeUtils.js
+ * Shared-safe GPU cleanup. Disposes geometries, per-instance materials
+ * and their textures. Anything marked `userData.shared = true`
+ * (module-level materials reused across scenes) is preserved.
+ */
+export function disposeObject(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.isInstancedMesh && typeof o.dispose === 'function') o.dispose();
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) {
+      if (!m || (m.userData && m.userData.shared)) continue;
+      for (const key of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap']) {
+        const tex = m[key];
+        if (tex && !(tex.userData && tex.userData.shared)) tex.dispose();
+      }
+      m.dispose();
+    }
+  });
+}
+
+
 ===== energyFlowScene.js =====
 /**
  * THE LIVING PLANET — energyFlowScene.js
@@ -3034,7 +3137,9 @@ import { createDeer } from './deerModel.js';
 import { createTiger } from './tigerModel.js';
 import { createDinosaur } from './dinosaurModel.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
+import { createContactShadow } from './contactShadow.js';
 
 // ── Colour palette ────────────────────────────────────────────
 const BG_COLOR       = 0xefeae0;      // warm off-white
@@ -3093,6 +3198,8 @@ export class EnergyFlowScene {
 
     this._elapsed = 0;
     this._pedestals = {};
+    this._shakeAmp = 0;
+    this._shakeDecay = 0;
   }
 
   // ── Enter ─────────────────────────────────────────────
@@ -3106,7 +3213,7 @@ export class EnergyFlowScene {
     scene.fog = new THREE.Fog(BG_COLOR, 40, 90);
 
     // ── Lights ────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff4dd, 1.15);
+    const sun = new THREE.DirectionalLight(0xfff4dd, 1.25);
     sun.position.set(18, 30, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -3120,11 +3227,19 @@ export class EnergyFlowScene {
     sun.shadow.normalBias = 0.3;
     sun.target.position.set(0, 3, 0);
 
-    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x7a6a4a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.25);
+    // Cool fill + warm rim give the pyramid dimensional modelling
+    const fill = new THREE.DirectionalLight(0xbfd4e6, 0.4);
+    fill.position.set(-16, 20, -8);
+    fill.target.position.set(0, 3, 0);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 0.5);
+    rim.position.set(0, 14, -26);
+    rim.target.position.set(0, 4, 0);
 
-    scene.add(sun, sun.target, hemi, ambient);
-    this.lights = [sun, sun.target, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x7a6a4a, 0.6);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.22);
+
+    scene.add(sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient];
 
     // ── Pyramid ───────────────────────────────────────
     this._buildPyramid();
@@ -3173,10 +3288,12 @@ export class EnergyFlowScene {
       // Easiest: full box, y-positioned so top is at y + height
       const sideGeo = new THREE.BoxGeometry(tier.size, tier.height, tier.size);
       sideGeo.translate(0, tier.y + tier.height / 2, 0);
-      const sideMat = new THREE.MeshStandardMaterial({
+      const sideMat = new THREE.MeshPhysicalMaterial({
         color: TIER_SIDES[i],
-        roughness: 0.88,
+        roughness: 0.7,
         metalness: 0,
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.6,
         flatShading: false,
       });
       const box = new THREE.Mesh(sideGeo, sideMat);
@@ -3208,11 +3325,11 @@ export class EnergyFlowScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = '#2a241a';
-    ctx.font = 'bold 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#3a3226';
+    ctx.font = '600 40px "Inter", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.letterSpacing = '4px';
+    ctx.letterSpacing = '6px';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -3409,6 +3526,7 @@ export class EnergyFlowScene {
     this.deer.group.position.set(startX, tier2TopY, 1.5);
     this.deer.group.rotation.y = Math.PI / 2; // face +X (toward target)
     this.pyramidGroup.add(this.deer.group);
+    this.deer.group.add(createContactShadow(1.1));
 
     // Walk in
     this.deer.setWalk(1.0);
@@ -3458,6 +3576,7 @@ export class EnergyFlowScene {
     this.tiger = createTiger();
     const tier3TopY = 4.5;
     this.tiger.group.position.set(6.5, tier3TopY, -1.0);
+    this.tiger.group.userData.baseY = tier3TopY;
     this.tiger.group.rotation.y = -Math.PI / 2; // face -X (toward deer level)
     this.pyramidGroup.add(this.tiger.group);
 
@@ -3475,6 +3594,9 @@ export class EnergyFlowScene {
     });
 
     this.tiger.setWalk(0);
+    const tigerShadow = createContactShadow(1.25);
+    tigerShadow.position.set(1.5, tier3TopY + 0.015, 1.0);
+    this.pyramidGroup.add(tigerShadow);
 
     // Crouch + face the deer (which is on the tier below — this is a
     // stylised pyramid, not a real food chain geometry; we imply the
@@ -3547,6 +3669,7 @@ export class EnergyFlowScene {
     this.dinosaur = createDinosaur();
     const tier4TopY = 6.0;
     this.dinosaur.group.position.set(-2.5, tier4TopY, 0.5);
+    this.dinosaur.group.userData.baseY = tier4TopY;
     this.dinosaur.group.rotation.y = Math.PI * 0.25; // angled toward camera-ish
     this.dinosaur.group.scale.setScalar(0.42); // scaled to fit the top tier
     this.pyramidGroup.add(this.dinosaur.group);
@@ -3569,6 +3692,9 @@ export class EnergyFlowScene {
       });
     });
     this.dinosaur.setWalk(0);
+    const dinoShadow = createContactShadow(2.1);
+    dinoShadow.position.set(0, tier4TopY + 0.015, 0.8);
+    this.pyramidGroup.add(dinoShadow);
 
     // Bigger camera shake, roar
     await delay(300);
@@ -3752,32 +3878,19 @@ export class EnergyFlowScene {
   _moveCamera(target, duration) {
     this._cameraTarget.pos.copy(target.pos);
     this._cameraTarget.look.copy(target.look);
-
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   _shakeCamera(amount, duration) {
-    const originalPos = this._cameraPos.clone();
-    const tl = gsap.timeline();
-    tl.to(this._cameraPos, {
-      x: originalPos.x + (Math.random() - 0.5) * amount,
-      y: originalPos.y + (Math.random() - 0.5) * amount,
-      z: originalPos.z + (Math.random() - 0.5) * amount,
-      duration: 0.05,
-      ease: 'power2.out',
-      yoyo: true,
-      repeat: Math.floor(duration / 0.1),
-      onComplete: () => {
-        this._cameraPos.copy(originalPos);
-      },
-    });
+    this._shakeAmp = Math.max(this._shakeAmp, amount);
+    this._shakeDecay = amount / Math.max(0.05, duration);
   }
 
   // ── Label helpers ─────────────────────────────────────
@@ -3789,36 +3902,41 @@ export class EnergyFlowScene {
   }
 
   _highlight(obj) {
-    gsap.fromTo(
-      obj.scale,
-      { x: 1, y: 1, z: 1 },
-      { x: 1.3, y: 1.3, z: 1.3, duration: 0.4, yoyo: true, repeat: 2, ease: 'power2.inOut' }
-    );
+    const s = obj.scale.x;
+    gsap.to(obj.scale, {
+      x: s * 1.25, y: s * 1.25, z: s * 1.25,
+      duration: 0.35,
+      ease: 'power2.inOut',
+      yoyo: true,
+      repeat: 3,
+    });
   }
 
   _addEnergyLabel(text, worldPos) {
     const el = document.createElement('div');
     el.textContent = text;
     el.style.cssText = `
-      position: fixed;
-      left: 0; top: 0;
-      transform: translate(-50%, -50%);
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      font-size: clamp(28px, 3.2vw, 48px);
-      font-weight: 800;
-      letter-spacing: 0.05em;
-      color: #2a241a;
-      background: rgba(255, 250, 235, 0.88);
-      padding: 8px 20px;
-      border-radius: 14px;
-      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18), 0 0 0 2px rgba(42, 36, 26, 0.15) inset;
-      z-index: 65;
-      pointer-events: none;
-      opacity: 1;
-      transition: opacity 0.4s ease;
-    `;
+    position: fixed;
+    left: 0; top: 0;
+    transform: translate(-50%, -50%);
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: clamp(26px, 3vw, 44px);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #241f14;
+    background: linear-gradient(180deg, rgba(255,252,242,0.92), rgba(244,236,218,0.88));
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 10px 22px;
+    border-radius: 16px;
+    border: 1px solid rgba(36,31,20,0.12);
+    box-shadow: 0 12px 32px rgba(20,16,8,0.20), inset 0 1px 0 rgba(255,255,255,0.7);
+    z-index: 65;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity 0.4s ease;
+  `;
     document.body.appendChild(el);
-
     const entry = { el, worldPos: worldPos.clone() };
     this._labels.set(text + '_' + Date.now() + '_' + Math.random(), entry);
     return { el, worldPos: worldPos.clone(), text };
@@ -3828,57 +3946,67 @@ export class EnergyFlowScene {
     const el = document.createElement('div');
     el.textContent = 'Note: T-Rex did not live alongside modern tigers or deer. This pyramid is a stylised demonstration of energy flow.';
     el.style.cssText = `
-      position: fixed;
-      left: clamp(16px, 2vw, 32px);
-      bottom: clamp(16px, 2vh, 28px);
-      max-width: 380px;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      font-size: 12px;
-      line-height: 1.45;
-      color: #4a4030;
-      background: rgba(255, 250, 235, 0.85);
-      padding: 10px 14px;
-      border-radius: 10px;
-      border-left: 3px solid #8a6a3a;
-      z-index: 65;
-      pointer-events: none;
-    `;
+    position: fixed;
+    left: clamp(16px, 2vw, 32px);
+    bottom: clamp(16px, 2vh, 28px);
+    max-width: 380px;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: #4a4030;
+    background: rgba(255, 250, 235, 0.85);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(36,31,20,0.10);
+    border-left: 3px solid #c0582a;
+    box-shadow: 0 8px 24px rgba(20,16,8,0.14);
+    z-index: 65;
+    pointer-events: none;
+  `;
     document.body.appendChild(el);
     this._scienceNoteEl = el;
+    gsap.fromTo(el, { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' });
   }
 
   // ── Per-frame update ──────────────────────────────────
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
 
-    // Smooth camera follow
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    // Frame-rate-independent cinematic follow
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
+
+    // Decaying impact shake (never fights the camera tweens)
+    if (this._shakeAmp > 0.0005) {
+      const e = this._elapsed;
+      camera.position.x += Math.sin(e * 47) * this._shakeAmp * 0.5;
+      camera.position.y += Math.sin(e * 39 + 1.7) * this._shakeAmp * 0.5;
+      this._shakeAmp = Math.max(0, this._shakeAmp - this._shakeDecay * dt);
+    }
     camera.lookAt(this._cameraLook);
 
-    // Animals
     this.deer?.update(dt);
     this.tiger?.update(dt);
     this.dinosaur?.update(dt);
 
-    // Energy labels — project world positions to screen
+    // Energy labels — projected, clamped to viewport
+    const margin = 28;
     for (const [, entry] of this._labels) {
       const projected = entry.worldPos.clone().project(camera);
-      const x = (projected.x * 0.5 + 0.5) * window.innerWidth;
-      const y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+      if (projected.z > 1) { entry.el.style.display = 'none'; continue; }
+      entry.el.style.display = 'block';
+      const x = Math.min(window.innerWidth - margin, Math.max(margin, (projected.x * 0.5 + 0.5) * window.innerWidth));
+      const y = Math.min(window.innerHeight - margin, Math.max(margin, (-projected.y * 0.5 + 0.5) * window.innerHeight));
       entry.el.style.left = `${x}px`;
       entry.el.style.top = `${y}px`;
-      // Hide when behind the camera
-      if (projected.z > 1) entry.el.style.display = 'none';
-      else entry.el.style.display = 'block';
     }
   }
-
-  // ── Exit / dispose ────────────────────────────────────
 
   async exit() {
     this.anim.killAll();
@@ -3899,13 +4027,7 @@ export class EnergyFlowScene {
     // Remove pyramid + lights
     if (this.pyramidGroup) {
       this.renderer.scene.remove(this.pyramidGroup);
-      this.pyramidGroup.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(this.pyramidGroup);
     }
     this.pyramidGroup = null;
 
@@ -4520,7 +4642,8 @@ import gsap from 'gsap';
 import { createIndiaMap } from './indiaMap.js';
 import { createBird } from './birdModel.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
 
 const BG_COLOR = 0xefeae0;
 const CAM_OVERVIEW = { pos: new THREE.Vector3(0, 6, 20), look: new THREE.Vector3(0, 4, 0) };
@@ -4532,11 +4655,15 @@ const DIORAMA_X = { ladakh: -6.5, odisha: 0, keralam: 6.5 };
 // Helpers
 // ─────────────────────────────────────────────────────────────
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.9,
+  roughness: 0.85,
+  sheen: 0.2,
+  sheenColor: new THREE.Color(0xd8c8a0),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -4968,7 +5095,7 @@ export class GeographyScene {
     scene.fog = null;
 
     // ── Lights ────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff4dd, 1.1);
+    const sun = new THREE.DirectionalLight(0xfff4dd, 1.2);
     sun.position.set(12, 20, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -4980,12 +5107,20 @@ export class GeographyScene {
     sun.shadow.camera.bottom = -15;
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.3;
+    sun.target.position.set(0, 3, 0);
 
-    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x9a8a6a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+    const fill = new THREE.DirectionalLight(0xbfd4e6, 0.35);
+    fill.position.set(-14, 16, -6);
+    fill.target.position.set(0, 3, 0);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 0.45);
+    rim.position.set(0, 12, -22);
+    rim.target.position.set(0, 3, 0);
 
-    scene.add(sun, hemi, ambient);
-    this.lights = [sun, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x9a8a6a, 0.6);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
+
+    scene.add(sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient];
 
     // ── India map SVG overlay ─────────────────────────
     this.map = createIndiaMap(document.body);
@@ -5189,15 +5324,18 @@ export class GeographyScene {
     g.add(groundMesh);
 
     // Water plane — slightly raised, reflective-ish blue
-    const water = new THREE.PlaneGeometry(3.5, 2.2);
+    const water = new THREE.PlaneGeometry(3.5, 2.2, 20, 12);
     water.rotateX(-Math.PI / 2);
     water.translate(0, 0.05, 0.3);
-    const waterMat = new THREE.MeshStandardMaterial({
+    const waterPos = water.attributes.position;
+    const waterMat = new THREE.MeshPhysicalMaterial({
       color: 0x4a7a9a,
-      roughness: 0.15,
-      metalness: 0.4,
+      roughness: 0.1,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.15,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
     });
     const waterMesh = new THREE.Mesh(water, waterMat);
     waterMesh.receiveShadow = true;
@@ -5249,13 +5387,20 @@ export class GeographyScene {
     // Subtle water bob + bird flight
     this.dioramas.push({
       group: g,
-      update: (dt) => {
+      update: (dt, e) => {
         for (const b of birds) {
           b.phaseOffset += dt * 0.6;
           b.bird.group.position.y = 2.5 + Math.sin(b.phaseOffset) * 0.3;
           b.bird.update(dt);
         }
-        waterMesh.position.y = 0.05 + Math.sin(Date.now() * 0.001) * 0.02;
+        // Gentle vertex ripple — living lagoon surface
+        for (let i = 0; i < waterPos.count; i++) {
+          const x = waterPos.getX(i);
+          const z = waterPos.getZ(i);
+          waterPos.setY(i, 0.05 + Math.sin(x * 2.6 + e * 1.5) * 0.02 + Math.cos(z * 3.2 + e * 1.1) * 0.015);
+        }
+        waterPos.needsUpdate = true;
+        water.computeVertexNormals();
       },
     });
 
@@ -5312,12 +5457,14 @@ export class GeographyScene {
     const water = new THREE.PlaneGeometry(0.8, 3.5);
     water.rotateX(-Math.PI / 2);
     water.translate(1.8, 0.03, 0.5);
-    const waterMat = new THREE.MeshStandardMaterial({
+    const waterMat = new THREE.MeshPhysicalMaterial({
       color: 0x4a8a9a,
-      roughness: 0.2,
-      metalness: 0.3,
+      roughness: 0.12,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.2,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.85,
     });
     g.add(new THREE.Mesh(water, waterMat));
 
@@ -5375,7 +5522,8 @@ export class GeographyScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#2a241a';
-    ctx.font = 'bold 54px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 48px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '5px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -5396,7 +5544,8 @@ export class GeographyScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#6a5a3a';
-    ctx.font = 'italic 32px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '500 28px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '2px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -5435,23 +5584,21 @@ export class GeographyScene {
     this._cameraTarget.look.copy(target.look);
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
     camera.lookAt(this._cameraLook);
-
     for (const d of this.dioramas) {
       if (d.update) d.update(dt, this._elapsed);
     }
@@ -5460,43 +5607,29 @@ export class GeographyScene {
   async exit() {
     this.anim.killAll();
     this.audioManager.stopAllAmbience();
-
     if (this.map) {
       this.map.dispose();
       this.map = null;
     }
-
-    // Remove all dioramas and dividers
-    for (const d of this.dioramas) {
-      if (d.group && d.group.parent) d.group.parent.remove(d.group);
+    const groups = new Set();
+    for (const d of this.dioramas) if (d.group) groups.add(d.group);
+    for (const g of groups) {
+      if (g.parent) g.parent.remove(g);
+      disposeObject(g);
     }
     this.dioramas = [];
-
     for (const d of this.dividers) {
       this.renderer.scene.remove(d);
-      d.geometry.dispose();
-      d.material.dispose();
+      disposeObject(d);
     }
     this.dividers = [];
-
-    // Clean remaining scene children
-    const scene = this.renderer.scene;
-    for (const child of [...scene.children]) {
-      scene.remove(child);
-      if (child.geometry) child.geometry.dispose();
-      if (child.material) {
-        if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
-        else child.material.dispose();
-      }
-    }
-
-    for (const light of this.lights) {
-      scene.remove(light);
+    for (const l of this.lights) {
+      this.renderer.scene.remove(l);
+      if (l.target && l.target !== l) this.renderer.scene.remove(l.target);
     }
     this.lights = [];
-
-    scene.fog = null;
-    scene.background = null;
+    this.renderer.scene.fog = null;
+    this.renderer.scene.background = null;
   }
 
   dispose() {}
@@ -5516,11 +5649,15 @@ export class GeographyScene {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.92,
+  roughness: 0.85,
+  sheen: 0.18,
+  sheenColor: new THREE.Color(0xd8c8a8),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -5691,8 +5828,8 @@ export function createWorker() {
   function update(dt) {
     phase += dt * 1.5;
     const bob = Math.abs(Math.sin(phase)) * 0.03;
-    human.torsoMesh.position.y = 1.05 + bob;
-    human.headMesh.position.y = 1.6 + bob;
+    human.torsoMesh.position.y = bob;
+    human.headMesh.position.y = bob;
     // Legs alternate
     human.legL.rotation.x = Math.sin(phase) * 0.25;
     human.legR.rotation.x = Math.sin(phase + Math.PI) * 0.25;
@@ -5875,6 +6012,10 @@ export function createExcavator() {
   <meta name="color-scheme" content="dark light" />
   <title>The Living Planet</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <meta name="theme-color" content="#0e120b" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 
   <!--
@@ -5916,16 +6057,16 @@ export function createExcavator() {
 
   <!-- ───────────── HUD : CONTROLS (top-right) ───────────── -->
   <div id="hud-controls" class="hud hidden">
-    <button id="btn-mute" class="icon-btn" type="button" title="Mute / Unmute (M)" aria-label="Toggle mute">
-      <span id="icon-mute">🔊</span>
-    </button>
-    <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation">
-      <span>⟲</span>
-    </button>
-    <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen">
-      <span>⛶</span>
-    </button>
-  </div>
+  <button id="btn-mute" class="icon-btn" type="button" title="Mute (M)" aria-label="Toggle mute" aria-pressed="false">
+    <span id="icon-mute" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg></span>
+  </button>
+  <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation">
+    <span aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span>
+  </button>
+  <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen">
+    <span aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>
+  </button>
+</div>
 
   <!-- ───────────── OPENING : START SCREEN (pure black, one white button) ───────────── -->
   <div id="start-screen" class="overlay-screen">
@@ -6821,7 +6962,7 @@ export class OpeningScene {
     scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0042);
 
     // ── Lights ─────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.25);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
     sun.position.set(70, 110, 50);
     sun.target.position.set(0, 0, -20);
     sun.castShadow = true;
@@ -6835,14 +6976,16 @@ export class OpeningScene {
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.4;
 
-    const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x3a4a2a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.18);
+    // Cool rim from behind the range — sculpts the snow peak
+    const rim = new THREE.DirectionalLight(0xa8c8ff, 0.55);
+    rim.position.set(-80, 45, -110);
+    rim.target.position.copy(MOUNTAIN_POS);
 
-    scene.add(sun);
-    scene.add(sun.target);
-    scene.add(hemi);
-    scene.add(ambient);
-    this.lights = [sun, sun.target, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x3a4a2a, 0.6);
+    const ambient = new THREE.AmbientLight(0xfff4e0, 0.16);
+
+    scene.add(sun, sun.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, rim, rim.target, hemi, ambient];
 
     // ── Forest (built with mountain-flattening) ────────
     this.forest = createForest({
@@ -6902,21 +7045,15 @@ export class OpeningScene {
 
   update(dt, t) {
     this._elapsed += dt;
-
-    // Subtle vertical bob on the camera — floats gently, no orbit
     const camera = this.renderer.camera;
     const bob = Math.sin(this._elapsed * CAMERA_BOB_SPEED) * CAMERA_BOB_AMPLITUDE;
+    const drift = Math.sin(this._elapsed * 0.11) * 0.6;
     camera.position.y = this._cameraBaseY + bob;
-
-    // Keep looking at the composed target
+    camera.position.x = CAMERA_POS.x + drift;
     camera.lookAt(CAMERA_LOOKAT);
-
-    // Forest wind + mountain particles
     this.forest?.update(dt, this._elapsed);
     this.mountain?.update(dt);
   }
-
-  // ── Exit / cleanup ────────────────────────────────────
 
   async exit() {
     this.audioManager.stopAllAmbience();
@@ -7511,7 +7648,7 @@ export class Renderer {
     // Colour-space-correct pipeline + cinematic tone mapping
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.06;
 
     // Soft shadows
     this.renderer.shadowMap.enabled = true;
@@ -7713,11 +7850,28 @@ export class SceneManager {
 ===== style.css =====
 /* ============================================================
    THE LIVING PLANET — style.css
-   Global reset, 3D stage, HUD, TAP button, opening screens,
-   transition flash overlay, responsive rules.
+   Premium editorial-documentary HUD: warm parchment glass,
+   Fraunces display + Inter UI, terracotta/leaf accents.
    ============================================================ */
 
 *, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --ink: #17150f;
+  --ink-soft: #5a5342;
+  --paper: #f5efe2;
+  --glass-bg: rgba(252, 250, 243, 0.68);
+  --glass-border: rgba(23, 21, 15, 0.10);
+  --glass-sheen: rgba(255, 255, 255, 0.6);
+  --accent: #c0582a;
+  --accent-warm: #e0a018;
+  --leaf: #7fa85a;
+  --hud-shadow: 0 10px 30px rgba(20, 16, 8, 0.16), 0 2px 8px rgba(20, 16, 8, 0.10);
+  --hud-radius: 999px;
+  --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
 
 html, body {
   margin: 0;
@@ -7726,42 +7880,22 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: #000;
-  color: #111;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
-
-:root {
-  --hud-fg: #1a1a1a;
-  --hud-bg: rgba(255, 255, 255, 0.72);
-  --hud-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
-  --hud-radius: 999px;
 }
 
 .hidden { display: none !important; }
 
 /* ───────────── 3D STAGE ───────────── */
-
-#canvas-container {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-}
-
-#scene-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  outline: none;
-}
+#canvas-container { position: fixed; inset: 0; z-index: 0; }
+#scene-canvas { display: block; width: 100%; height: 100%; outline: none; }
 
 /* ───────────── HUD SHARED ───────────── */
-
 .hud { pointer-events: none; }
 
 /* ───────────── HUD : SCENE TITLE ───────────── */
-
 #hud-title {
   position: fixed;
   top: clamp(14px, 2.6vh, 36px);
@@ -7771,24 +7905,37 @@ html, body {
   width: max-content;
   max-width: 92vw;
   z-index: 60;
-  padding: 10px 26px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 28px;
   border-radius: var(--hud-radius);
-  background: var(--hud-bg);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--hud-shadow);
-  color: var(--hud-fg);
-  font-size: clamp(18px, 2vw, 32px);
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--hud-shadow), inset 0 1px 0 var(--glass-sheen);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(17px, 1.9vw, 28px);
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
+#hud-title::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, var(--leaf), var(--accent));
+  box-shadow: 0 0 10px rgba(127, 168, 90, 0.7);
+}
+#scene-title-text { display: inline-block; will-change: transform, opacity; }
 
 /* ───────────── HUD : PROGRESS ───────────── */
-
 #hud-progress {
   position: fixed;
   top: clamp(14px, 2.6vh, 36px);
@@ -7797,39 +7944,37 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 9px 16px;
   border-radius: var(--hud-radius);
-  background: var(--hud-bg);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--hud-shadow);
-  color: var(--hud-fg);
-  font-size: 11px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--hud-shadow), inset 0 1px 0 var(--glass-sheen);
+  color: var(--ink-soft);
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
 }
-
 .progress-track {
-  width: 72px;
+  width: 84px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.12);
+  background: rgba(23, 21, 15, 0.12);
   overflow: hidden;
 }
-
 #progress-fill {
   width: 0%;
   height: 100%;
   border-radius: 999px;
-  background: #111;
-  transition: width 0.5s ease;
+  background: linear-gradient(90deg, var(--accent), var(--accent-warm));
+  box-shadow: 0 0 8px rgba(224, 160, 24, 0.55);
+  transition: width 0.6s var(--ease-out);
 }
-
 #progress-label { white-space: nowrap; }
 
 /* ───────────── HUD : CONTROLS ───────────── */
-
 #hud-controls {
   position: fixed;
   top: clamp(14px, 2.6vh, 36px);
@@ -7839,18 +7984,16 @@ html, body {
   gap: 8px;
   pointer-events: auto;
 }
-
 .icon-btn {
-  width: 44px;
-  height: 44px;
-  border: none;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--glass-border);
   border-radius: 50%;
-  background: var(--hud-bg);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--hud-shadow);
-  color: var(--hud-fg);
-  font-size: 18px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: var(--hud-shadow), inset 0 1px 0 var(--glass-sheen);
+  color: var(--ink);
   line-height: 1;
   cursor: pointer;
   display: flex;
@@ -7859,18 +8002,17 @@ html, body {
   padding: 0;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.15s ease, background 0.2s ease;
+  transition: transform 0.18s var(--ease-out), background 0.2s ease, border-color 0.2s ease;
 }
-
+.icon-btn svg { width: 19px; height: 19px; display: block; }
 .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 253, 246, 0.92);
+  border-color: rgba(192, 88, 42, 0.35);
   transform: translateY(-1px);
 }
-
 .icon-btn:active { transform: scale(0.94); }
 
 /* ───────────── OPENING SCREENS ───────────── */
-
 .overlay-screen {
   position: fixed;
   inset: 0;
@@ -7880,9 +8022,7 @@ html, body {
   align-items: center;
   justify-content: center;
 }
-
 #explore-screen { background: #fff; }
-
 .minimal-btn {
   position: relative;
   width: 180px;
@@ -7890,10 +8030,10 @@ html, body {
   border: none;
   border-radius: 12px;
   padding: 0;
-  font-family: inherit;
-  font-size: 16px;
+  font-family: var(--font-ui);
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.24em;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -7902,29 +8042,20 @@ html, body {
   will-change: transform, filter, box-shadow;
   transition: filter 0.2s ease;
 }
-
-.minimal-btn .btn-label {
-  display: inline-block;
-  will-change: opacity;
-}
-
+.minimal-btn .btn-label { display: inline-block; will-change: opacity; }
 .minimal-btn.light {
   background: #fff;
   color: #000;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
 }
-
 .minimal-btn.dark {
   background: #000;
   color: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.9) inset;
 }
-
 .minimal-btn:hover { filter: brightness(1.06); }
 
 /* ───────────── TRANSITION FLASH ───────────── */
-
-/* JS sets background to #fff or #000 before fading it in. */
 #flash-overlay {
   position: fixed;
   inset: 0;
@@ -7936,7 +8067,6 @@ html, body {
 }
 
 /* ───────────── PERSISTENT TAP BUTTON ───────────── */
-
 .tap-btn {
   position: fixed;
   right: clamp(18px, 2.6vw, 44px);
@@ -7945,48 +8075,48 @@ html, body {
   min-width: 118px;
   height: 64px;
   padding: 0 30px;
-  border: none;
+  border: 1px solid rgba(23, 21, 15, 0.12);
   border-radius: 999px;
-  background: #fff;
-  color: #111;
-  font-family: inherit;
+  background: linear-gradient(180deg, #fffdf6, #f1e9d6);
+  color: var(--ink);
+  font-family: var(--font-ui);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.22), 0 0 0 1.5px rgba(0, 0, 0, 0.06);
+  gap: 2px;
+  box-shadow:
+    0 12px 36px rgba(20, 16, 8, 0.24),
+    0 2px 8px rgba(20, 16, 8, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 0.15s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.18s var(--ease-out), opacity 0.2s ease, box-shadow 0.25s ease;
 }
-
 .tap-btn .tap-main {
   font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.24em;
   line-height: 1;
 }
-
 .tap-btn .tap-hint {
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  opacity: 0.55;
+  opacity: 0.5;
   line-height: 1;
 }
-
 .tap-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28), 0 0 0 1.5px rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 16px 44px rgba(20, 16, 8, 0.30),
+    0 0 0 3px rgba(192, 88, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
-
 .tap-btn:active { transform: scale(0.96); }
-
-/* Temporarily disabled during transitions — still visible, just inert. */
 .tap-btn:disabled,
 .tap-btn.is-disabled {
   opacity: 0.35;
@@ -7994,16 +8124,31 @@ html, body {
   pointer-events: none;
 }
 
-/* ───────────── RESPONSIVE ───────────── */
+/* ───────────── FOCUS / MOTION ───────────── */
+.icon-btn:focus-visible,
+.tap-btn:focus-visible,
+.minimal-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn, .tap-btn, #progress-fill { transition: none; }
+}
 
+/* ───────────── RESPONSIVE ───────────── */
+@media (hover: none) {
+  .tap-btn .tap-hint { display: none; }
+}
 @media (max-width: 720px) {
-  .minimal-btn { width: 150px; height: 54px; font-size: 14px; }
-  .icon-btn { width: 38px; height: 38px; font-size: 15px; }
+  .minimal-btn { width: 150px; height: 54px; font-size: 13px; }
+  .icon-btn { width: 38px; height: 38px; }
+  .icon-btn svg { width: 17px; height: 17px; }
   .tap-btn { min-width: 96px; height: 56px; padding: 0 20px; }
   .tap-btn .tap-main { font-size: 13px; }
-  .tap-btn .tap-hint { display: none; }
   #hud-progress .progress-track { width: 48px; }
+  #hud-title { font-size: 15px; padding: 9px 20px; }
 }
+
 
 ===== tigerModel.js =====
 /**
@@ -8023,12 +8168,16 @@ html, body {
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.88,
+  roughness: 0.8,
   metalness: 0.02,
+  sheen: 0.5,
+  sheenColor: new THREE.Color(0xffc890),
+  sheenRoughness: 0.65,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -8332,7 +8481,7 @@ export function createTiger() {
 
     // Crouch — lower body + head
     const crouchDrop = state.crouch * 0.35;
-    group.position.y = -crouchDrop;
+    group.position.y = (group.userData.baseY ?? 0) - crouchDrop;
     torso.rotation.x = state.crouch * 0.1;
     head.rotation.x = state.crouch * 0.15;
 

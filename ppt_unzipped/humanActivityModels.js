@@ -11,11 +11,15 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.92,
+  roughness: 0.85,
+  sheen: 0.18,
+  sheenColor: new THREE.Color(0xd8c8a8),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -186,8 +190,8 @@ export function createWorker() {
   function update(dt) {
     phase += dt * 1.5;
     const bob = Math.abs(Math.sin(phase)) * 0.03;
-    human.torsoMesh.position.y = 1.05 + bob;
-    human.headMesh.position.y = 1.6 + bob;
+    human.torsoMesh.position.y = bob;
+    human.headMesh.position.y = bob;
     // Legs alternate
     human.legL.rotation.x = Math.sin(phase) * 0.25;
     human.legR.rotation.x = Math.sin(phase + Math.PI) * 0.25;

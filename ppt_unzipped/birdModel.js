@@ -10,11 +10,15 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.85,
+  roughness: 0.8,
+  sheen: 0.35,
+  sheenColor: new THREE.Color(0xe8d8b8),
+  sheenRoughness: 0.7,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);

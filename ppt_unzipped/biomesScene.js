@@ -20,14 +20,19 @@ import { createBee } from './beeModel.js';
 import { createBird } from './birdModel.js';
 import { createFarmer, createWorker, createExcavator } from './humanActivityModels.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
 
 const BG_COLOR = 0x1a1e14;
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.9,
+  roughness: 0.85,
+  sheen: 0.2,
+  sheenColor: new THREE.Color(0x9ab86a),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -97,7 +102,7 @@ export class BiomesScene {
     scene.fog = new THREE.FogExp2(BG_COLOR, 0.03);
 
     // Lights
-    const sun = new THREE.DirectionalLight(0xfff1c8, 1.2);
+    const sun = new THREE.DirectionalLight(0xfff1c8, 1.3);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -109,12 +114,21 @@ export class BiomesScene {
     sun.shadow.camera.bottom = -12;
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.3;
+    sun.target.position.set(0, 1.5, 0);
 
-    const hemi = new THREE.HemisphereLight(0x8fb4d8, 0x3a4a2a, 0.6);
+    // Cool rim + warm bounce lift the dark stage
+    const rim = new THREE.DirectionalLight(0x86b0ff, 0.6);
+    rim.position.set(-12, 14, -10);
+    rim.target.position.set(0, 2, 0);
+    const bounce = new THREE.DirectionalLight(0xff9a5a, 0.22);
+    bounce.position.set(6, 3, 12);
+    bounce.target.position.set(0, 2, 0);
+
+    const hemi = new THREE.HemisphereLight(0x8fb4d8, 0x3a4a2a, 0.65);
     const ambient = new THREE.AmbientLight(0xffffff, 0.2);
 
-    scene.add(sun, hemi, ambient);
-    this.lights = [sun, hemi, ambient];
+    scene.add(sun, sun.target, rim, rim.target, bounce, bounce.target, hemi, ambient);
+    this.lights = [sun, sun.target, rim, rim.target, bounce, bounce.target, hemi, ambient];
 
     // Forest
     this._buildForest();
@@ -202,9 +216,10 @@ export class BiomesScene {
     for (let i = 0; i < 3; i++) {
       const bee = createBee();
       bee.group.position.set(-3 + i * 3, 1.0, 0.7);
+      bee.group.userData.baseY = 1.0;
       bee.group.scale.setScalar(1.5);
       g.add(bee.group);
-      bees.push({ bee, phase: i * 2 });
+      bees.push({ bee, phase: i * 2, origin: new THREE.Vector3(-3 + i * 3, 1.0, 0.7) });
     }
 
     // Birds — 2 flying around
@@ -226,8 +241,8 @@ export class BiomesScene {
       update: (dt, elapsed) => {
         for (const b of bees) {
           b.phase += dt * 0.8;
-          b.bee.group.position.x = -3 + b.phase % 6 - 3 + 3; // simple drift
-          b.bee.group.position.x = -3 + ((b.phase % 1) * 6);
+          b.bee.group.position.x = b.origin.x + Math.sin(b.phase * 0.7) * 1.5;
+          b.bee.group.position.z = b.origin.z + Math.cos(b.phase * 0.5) * 0.45;
           b.bee.update(dt);
         }
         for (const b of birds) {
@@ -320,6 +335,7 @@ export class BiomesScene {
     // Bee
     const bee = createBee();
     bee.group.position.set(-1.0, 1.5, 0.5);
+    bee.group.userData.baseY = 1.5;
     bee.group.scale.setScalar(2.0);
     g.add(bee.group);
 
@@ -374,7 +390,10 @@ export class BiomesScene {
 
         bee.setHovering(hovering);
         bee.group.position.x += (target.x - bee.group.position.x) * Math.min(1, dt * 4);
-        bee.group.position.y += (target.y - bee.group.position.y) * Math.min(1, dt * 4);
+        bee.group.userData.baseY += (target.y - bee.group.userData.baseY) * Math.min(1, dt * 4);
+        if (!hovering) {
+          bee.group.position.y += (target.y - bee.group.position.y) * Math.min(1, dt * 4);
+        }
         bee.group.position.z += (target.z - bee.group.position.z) * Math.min(1, dt * 4);
         bee.update(dt);
       },
@@ -653,30 +672,19 @@ export class BiomesScene {
   // ── Human activity sections ──────────────────────────
 
   async _showHumanActivities() {
-    // Slide out natural sections
     for (const g of this.sectionGroups) {
       gsap.to(g.position, { y: -10, duration: 0.7, ease: 'power2.in' });
     }
     await delay(800);
-
-    // Cleanup natural sections
     for (const g of this.sectionGroups) {
       this.renderer.scene.remove(g);
-      g.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(g);
     }
     this.sectionGroups = [];
     this._updaters = [];
-    // Keep only updater added by human activities below
-
+    this._clearDividers();
     this.activeSections = 'human';
     this._buildHumanSections();
-
     await delay(1500);
   }
 
@@ -831,7 +839,17 @@ export class BiomesScene {
     this._addSectionSubtitle(g, 'Machinery alters the landscape', 0, 2.85, 0);
   }
 
+  _clearDividers() {
+    if (!this._dividers) return;
+    for (const d of this._dividers) {
+      this.renderer.scene.remove(d);
+      disposeObject(d);
+    }
+    this._dividers = [];
+  }
+
   _buildSectionDividers() {
+    this._clearDividers();
     const mat = new THREE.MeshBasicMaterial({
       color: 0x3a3228,
       transparent: true,
@@ -844,7 +862,6 @@ export class BiomesScene {
       mesh.position.set(xPos, 2.4, 0.05);
       mesh.rotation.z = 0.12;
       this.renderer.scene.add(mesh);
-      // Track dividers to remove later
       if (!this._dividers) this._dividers = [];
       this._dividers.push(mesh);
     }
@@ -860,7 +877,8 @@ export class BiomesScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#faf5e8';
-    ctx.font = 'bold 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 40px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '4px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -881,7 +899,8 @@ export class BiomesScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#d8cfb8';
-    ctx.font = 'italic 28px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '500 26px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '2px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -901,23 +920,21 @@ export class BiomesScene {
     this._cameraTarget.look.copy(target.look);
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
     camera.lookAt(this._cameraLook);
-
     for (const u of this._updaters) {
       if (u.update) u.update(dt, this._elapsed);
     }
@@ -926,49 +943,22 @@ export class BiomesScene {
   async exit() {
     this.anim.killAll();
     this.audioManager.stopAllAmbience();
-
-    // Remove sections
     for (const g of this.sectionGroups) {
       this.renderer.scene.remove(g);
-      g.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(g);
     }
     this.sectionGroups = [];
-
-    // Remove dividers
-    if (this._dividers) {
-      for (const d of this._dividers) {
-        this.renderer.scene.remove(d);
-        d.geometry.dispose();
-        d.material.dispose();
-      }
-      this._dividers = [];
-    }
-
-    // Remove forest group
+    this._clearDividers();
     if (this.forestGroup) {
       this.renderer.scene.remove(this.forestGroup);
-      this.forestGroup.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(this.forestGroup);
       this.forestGroup = null;
     }
-
-    // Remove lights
     for (const l of this.lights) {
       this.renderer.scene.remove(l);
+      if (l.target && l.target !== l) this.renderer.scene.remove(l.target);
     }
     this.lights = [];
-
     this._updaters = [];
     this.renderer.scene.fog = null;
     this.renderer.scene.background = null;

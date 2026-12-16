@@ -15,12 +15,15 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.86,
+  roughness: 0.8,
   metalness: 0.02,
+  clearcoat: 0.12,
+  clearcoatRoughness: 0.75,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -441,7 +444,7 @@ export function createDinosaur() {
     headGroup.rotation.x = -state.jawOpen * 0.18;
 
     // Whole body lifts and pitches back slightly
-    group.position.y = state.bodyLift * 0.15;
+    group.position.y = (group.userData.baseY ?? 0) + state.bodyLift * 0.15;
 
     // Roar shake — apply small random offset to head
     if (state.roarShake > 0.001) {

@@ -21,7 +21,9 @@ import { createDeer } from './deerModel.js';
 import { createTiger } from './tigerModel.js';
 import { createDinosaur } from './dinosaurModel.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
+import { createContactShadow } from './contactShadow.js';
 
 // ── Colour palette ────────────────────────────────────────────
 const BG_COLOR       = 0xefeae0;      // warm off-white
@@ -80,6 +82,8 @@ export class EnergyFlowScene {
 
     this._elapsed = 0;
     this._pedestals = {};
+    this._shakeAmp = 0;
+    this._shakeDecay = 0;
   }
 
   // ── Enter ─────────────────────────────────────────────
@@ -93,7 +97,7 @@ export class EnergyFlowScene {
     scene.fog = new THREE.Fog(BG_COLOR, 40, 90);
 
     // ── Lights ────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff4dd, 1.15);
+    const sun = new THREE.DirectionalLight(0xfff4dd, 1.25);
     sun.position.set(18, 30, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -107,11 +111,19 @@ export class EnergyFlowScene {
     sun.shadow.normalBias = 0.3;
     sun.target.position.set(0, 3, 0);
 
-    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x7a6a4a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.25);
+    // Cool fill + warm rim give the pyramid dimensional modelling
+    const fill = new THREE.DirectionalLight(0xbfd4e6, 0.4);
+    fill.position.set(-16, 20, -8);
+    fill.target.position.set(0, 3, 0);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 0.5);
+    rim.position.set(0, 14, -26);
+    rim.target.position.set(0, 4, 0);
 
-    scene.add(sun, sun.target, hemi, ambient);
-    this.lights = [sun, sun.target, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x7a6a4a, 0.6);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.22);
+
+    scene.add(sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient];
 
     // ── Pyramid ───────────────────────────────────────
     this._buildPyramid();
@@ -160,10 +172,12 @@ export class EnergyFlowScene {
       // Easiest: full box, y-positioned so top is at y + height
       const sideGeo = new THREE.BoxGeometry(tier.size, tier.height, tier.size);
       sideGeo.translate(0, tier.y + tier.height / 2, 0);
-      const sideMat = new THREE.MeshStandardMaterial({
+      const sideMat = new THREE.MeshPhysicalMaterial({
         color: TIER_SIDES[i],
-        roughness: 0.88,
+        roughness: 0.7,
         metalness: 0,
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.6,
         flatShading: false,
       });
       const box = new THREE.Mesh(sideGeo, sideMat);
@@ -195,11 +209,11 @@ export class EnergyFlowScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = '#2a241a';
-    ctx.font = 'bold 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#3a3226';
+    ctx.font = '600 40px "Inter", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.letterSpacing = '4px';
+    ctx.letterSpacing = '6px';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -396,6 +410,7 @@ export class EnergyFlowScene {
     this.deer.group.position.set(startX, tier2TopY, 1.5);
     this.deer.group.rotation.y = Math.PI / 2; // face +X (toward target)
     this.pyramidGroup.add(this.deer.group);
+    this.deer.group.add(createContactShadow(1.1));
 
     // Walk in
     this.deer.setWalk(1.0);
@@ -445,6 +460,7 @@ export class EnergyFlowScene {
     this.tiger = createTiger();
     const tier3TopY = 4.5;
     this.tiger.group.position.set(6.5, tier3TopY, -1.0);
+    this.tiger.group.userData.baseY = tier3TopY;
     this.tiger.group.rotation.y = -Math.PI / 2; // face -X (toward deer level)
     this.pyramidGroup.add(this.tiger.group);
 
@@ -462,6 +478,9 @@ export class EnergyFlowScene {
     });
 
     this.tiger.setWalk(0);
+    const tigerShadow = createContactShadow(1.25);
+    tigerShadow.position.set(1.5, tier3TopY + 0.015, 1.0);
+    this.pyramidGroup.add(tigerShadow);
 
     // Crouch + face the deer (which is on the tier below — this is a
     // stylised pyramid, not a real food chain geometry; we imply the
@@ -534,6 +553,7 @@ export class EnergyFlowScene {
     this.dinosaur = createDinosaur();
     const tier4TopY = 6.0;
     this.dinosaur.group.position.set(-2.5, tier4TopY, 0.5);
+    this.dinosaur.group.userData.baseY = tier4TopY;
     this.dinosaur.group.rotation.y = Math.PI * 0.25; // angled toward camera-ish
     this.dinosaur.group.scale.setScalar(0.42); // scaled to fit the top tier
     this.pyramidGroup.add(this.dinosaur.group);
@@ -556,6 +576,9 @@ export class EnergyFlowScene {
       });
     });
     this.dinosaur.setWalk(0);
+    const dinoShadow = createContactShadow(2.1);
+    dinoShadow.position.set(0, tier4TopY + 0.015, 0.8);
+    this.pyramidGroup.add(dinoShadow);
 
     // Bigger camera shake, roar
     await delay(300);
@@ -739,32 +762,19 @@ export class EnergyFlowScene {
   _moveCamera(target, duration) {
     this._cameraTarget.pos.copy(target.pos);
     this._cameraTarget.look.copy(target.look);
-
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   _shakeCamera(amount, duration) {
-    const originalPos = this._cameraPos.clone();
-    const tl = gsap.timeline();
-    tl.to(this._cameraPos, {
-      x: originalPos.x + (Math.random() - 0.5) * amount,
-      y: originalPos.y + (Math.random() - 0.5) * amount,
-      z: originalPos.z + (Math.random() - 0.5) * amount,
-      duration: 0.05,
-      ease: 'power2.out',
-      yoyo: true,
-      repeat: Math.floor(duration / 0.1),
-      onComplete: () => {
-        this._cameraPos.copy(originalPos);
-      },
-    });
+    this._shakeAmp = Math.max(this._shakeAmp, amount);
+    this._shakeDecay = amount / Math.max(0.05, duration);
   }
 
   // ── Label helpers ─────────────────────────────────────
@@ -776,36 +786,41 @@ export class EnergyFlowScene {
   }
 
   _highlight(obj) {
-    gsap.fromTo(
-      obj.scale,
-      { x: 1, y: 1, z: 1 },
-      { x: 1.3, y: 1.3, z: 1.3, duration: 0.4, yoyo: true, repeat: 2, ease: 'power2.inOut' }
-    );
+    const s = obj.scale.x;
+    gsap.to(obj.scale, {
+      x: s * 1.25, y: s * 1.25, z: s * 1.25,
+      duration: 0.35,
+      ease: 'power2.inOut',
+      yoyo: true,
+      repeat: 3,
+    });
   }
 
   _addEnergyLabel(text, worldPos) {
     const el = document.createElement('div');
     el.textContent = text;
     el.style.cssText = `
-      position: fixed;
-      left: 0; top: 0;
-      transform: translate(-50%, -50%);
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      font-size: clamp(28px, 3.2vw, 48px);
-      font-weight: 800;
-      letter-spacing: 0.05em;
-      color: #2a241a;
-      background: rgba(255, 250, 235, 0.88);
-      padding: 8px 20px;
-      border-radius: 14px;
-      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18), 0 0 0 2px rgba(42, 36, 26, 0.15) inset;
-      z-index: 65;
-      pointer-events: none;
-      opacity: 1;
-      transition: opacity 0.4s ease;
-    `;
+    position: fixed;
+    left: 0; top: 0;
+    transform: translate(-50%, -50%);
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: clamp(26px, 3vw, 44px);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #241f14;
+    background: linear-gradient(180deg, rgba(255,252,242,0.92), rgba(244,236,218,0.88));
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 10px 22px;
+    border-radius: 16px;
+    border: 1px solid rgba(36,31,20,0.12);
+    box-shadow: 0 12px 32px rgba(20,16,8,0.20), inset 0 1px 0 rgba(255,255,255,0.7);
+    z-index: 65;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity 0.4s ease;
+  `;
     document.body.appendChild(el);
-
     const entry = { el, worldPos: worldPos.clone() };
     this._labels.set(text + '_' + Date.now() + '_' + Math.random(), entry);
     return { el, worldPos: worldPos.clone(), text };
@@ -815,57 +830,67 @@ export class EnergyFlowScene {
     const el = document.createElement('div');
     el.textContent = 'Note: T-Rex did not live alongside modern tigers or deer. This pyramid is a stylised demonstration of energy flow.';
     el.style.cssText = `
-      position: fixed;
-      left: clamp(16px, 2vw, 32px);
-      bottom: clamp(16px, 2vh, 28px);
-      max-width: 380px;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      font-size: 12px;
-      line-height: 1.45;
-      color: #4a4030;
-      background: rgba(255, 250, 235, 0.85);
-      padding: 10px 14px;
-      border-radius: 10px;
-      border-left: 3px solid #8a6a3a;
-      z-index: 65;
-      pointer-events: none;
-    `;
+    position: fixed;
+    left: clamp(16px, 2vw, 32px);
+    bottom: clamp(16px, 2vh, 28px);
+    max-width: 380px;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: #4a4030;
+    background: rgba(255, 250, 235, 0.85);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(36,31,20,0.10);
+    border-left: 3px solid #c0582a;
+    box-shadow: 0 8px 24px rgba(20,16,8,0.14);
+    z-index: 65;
+    pointer-events: none;
+  `;
     document.body.appendChild(el);
     this._scienceNoteEl = el;
+    gsap.fromTo(el, { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' });
   }
 
   // ── Per-frame update ──────────────────────────────────
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
 
-    // Smooth camera follow
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    // Frame-rate-independent cinematic follow
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
+
+    // Decaying impact shake (never fights the camera tweens)
+    if (this._shakeAmp > 0.0005) {
+      const e = this._elapsed;
+      camera.position.x += Math.sin(e * 47) * this._shakeAmp * 0.5;
+      camera.position.y += Math.sin(e * 39 + 1.7) * this._shakeAmp * 0.5;
+      this._shakeAmp = Math.max(0, this._shakeAmp - this._shakeDecay * dt);
+    }
     camera.lookAt(this._cameraLook);
 
-    // Animals
     this.deer?.update(dt);
     this.tiger?.update(dt);
     this.dinosaur?.update(dt);
 
-    // Energy labels — project world positions to screen
+    // Energy labels — projected, clamped to viewport
+    const margin = 28;
     for (const [, entry] of this._labels) {
       const projected = entry.worldPos.clone().project(camera);
-      const x = (projected.x * 0.5 + 0.5) * window.innerWidth;
-      const y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+      if (projected.z > 1) { entry.el.style.display = 'none'; continue; }
+      entry.el.style.display = 'block';
+      const x = Math.min(window.innerWidth - margin, Math.max(margin, (projected.x * 0.5 + 0.5) * window.innerWidth));
+      const y = Math.min(window.innerHeight - margin, Math.max(margin, (-projected.y * 0.5 + 0.5) * window.innerHeight));
       entry.el.style.left = `${x}px`;
       entry.el.style.top = `${y}px`;
-      // Hide when behind the camera
-      if (projected.z > 1) entry.el.style.display = 'none';
-      else entry.el.style.display = 'block';
     }
   }
-
-  // ── Exit / dispose ────────────────────────────────────
 
   async exit() {
     this.anim.killAll();
@@ -886,13 +911,7 @@ export class EnergyFlowScene {
     // Remove pyramid + lights
     if (this.pyramidGroup) {
       this.renderer.scene.remove(this.pyramidGroup);
-      this.pyramidGroup.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject(this.pyramidGroup);
     }
     this.pyramidGroup = null;
 

@@ -15,12 +15,16 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.88,
+  roughness: 0.8,
   metalness: 0.02,
+  sheen: 0.5,
+  sheenColor: new THREE.Color(0xffc890),
+  sheenRoughness: 0.65,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -324,7 +328,7 @@ export function createTiger() {
 
     // Crouch — lower body + head
     const crouchDrop = state.crouch * 0.35;
-    group.position.y = -crouchDrop;
+    group.position.y = (group.userData.baseY ?? 0) - crouchDrop;
     torso.rotation.x = state.crouch * 0.1;
     head.rotation.x = state.crouch * 0.15;
 

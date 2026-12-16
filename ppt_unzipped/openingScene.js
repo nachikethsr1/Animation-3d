@@ -61,7 +61,7 @@ export class OpeningScene {
     scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0042);
 
     // ── Lights ─────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.25);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
     sun.position.set(70, 110, 50);
     sun.target.position.set(0, 0, -20);
     sun.castShadow = true;
@@ -75,14 +75,16 @@ export class OpeningScene {
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.4;
 
-    const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x3a4a2a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.18);
+    // Cool rim from behind the range — sculpts the snow peak
+    const rim = new THREE.DirectionalLight(0xa8c8ff, 0.55);
+    rim.position.set(-80, 45, -110);
+    rim.target.position.copy(MOUNTAIN_POS);
 
-    scene.add(sun);
-    scene.add(sun.target);
-    scene.add(hemi);
-    scene.add(ambient);
-    this.lights = [sun, sun.target, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0x9fc0e0, 0x3a4a2a, 0.6);
+    const ambient = new THREE.AmbientLight(0xfff4e0, 0.16);
+
+    scene.add(sun, sun.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, rim, rim.target, hemi, ambient];
 
     // ── Forest (built with mountain-flattening) ────────
     this.forest = createForest({
@@ -142,21 +144,15 @@ export class OpeningScene {
 
   update(dt, t) {
     this._elapsed += dt;
-
-    // Subtle vertical bob on the camera — floats gently, no orbit
     const camera = this.renderer.camera;
     const bob = Math.sin(this._elapsed * CAMERA_BOB_SPEED) * CAMERA_BOB_AMPLITUDE;
+    const drift = Math.sin(this._elapsed * 0.11) * 0.6;
     camera.position.y = this._cameraBaseY + bob;
-
-    // Keep looking at the composed target
+    camera.position.x = CAMERA_POS.x + drift;
     camera.lookAt(CAMERA_LOOKAT);
-
-    // Forest wind + mountain particles
     this.forest?.update(dt, this._elapsed);
     this.mountain?.update(dt);
   }
-
-  // ── Exit / cleanup ────────────────────────────────────
 
   async exit() {
     this.audioManager.stopAllAmbience();

@@ -20,7 +20,8 @@ import gsap from 'gsap';
 import { createIndiaMap } from './indiaMap.js';
 import { createBird } from './birdModel.js';
 import { AnimationDirector } from './animationDirector.js';
-import { delay } from './animationHelpers.js';
+import { delay, damp } from './animationHelpers.js';
+import { disposeObject } from './disposeUtils.js';
 
 const BG_COLOR = 0xefeae0;
 const CAM_OVERVIEW = { pos: new THREE.Vector3(0, 6, 20), look: new THREE.Vector3(0, 4, 0) };
@@ -32,11 +33,15 @@ const DIORAMA_X = { ladakh: -6.5, odisha: 0, keralam: 6.5 };
 // Helpers
 // ─────────────────────────────────────────────────────────────
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.9,
+  roughness: 0.85,
+  sheen: 0.2,
+  sheenColor: new THREE.Color(0xd8c8a0),
+  sheenRoughness: 0.8,
 });
+MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -468,7 +473,7 @@ export class GeographyScene {
     scene.fog = null;
 
     // ── Lights ────────────────────────────────────────
-    const sun = new THREE.DirectionalLight(0xfff4dd, 1.1);
+    const sun = new THREE.DirectionalLight(0xfff4dd, 1.2);
     sun.position.set(12, 20, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -480,12 +485,20 @@ export class GeographyScene {
     sun.shadow.camera.bottom = -15;
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.3;
+    sun.target.position.set(0, 3, 0);
 
-    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x9a8a6a, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+    const fill = new THREE.DirectionalLight(0xbfd4e6, 0.35);
+    fill.position.set(-14, 16, -6);
+    fill.target.position.set(0, 3, 0);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 0.45);
+    rim.position.set(0, 12, -22);
+    rim.target.position.set(0, 3, 0);
 
-    scene.add(sun, hemi, ambient);
-    this.lights = [sun, hemi, ambient];
+    const hemi = new THREE.HemisphereLight(0xfff2d8, 0x9a8a6a, 0.6);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
+
+    scene.add(sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient);
+    this.lights = [sun, sun.target, fill, fill.target, rim, rim.target, hemi, ambient];
 
     // ── India map SVG overlay ─────────────────────────
     this.map = createIndiaMap(document.body);
@@ -689,15 +702,18 @@ export class GeographyScene {
     g.add(groundMesh);
 
     // Water plane — slightly raised, reflective-ish blue
-    const water = new THREE.PlaneGeometry(3.5, 2.2);
+    const water = new THREE.PlaneGeometry(3.5, 2.2, 20, 12);
     water.rotateX(-Math.PI / 2);
     water.translate(0, 0.05, 0.3);
-    const waterMat = new THREE.MeshStandardMaterial({
+    const waterPos = water.attributes.position;
+    const waterMat = new THREE.MeshPhysicalMaterial({
       color: 0x4a7a9a,
-      roughness: 0.15,
-      metalness: 0.4,
+      roughness: 0.1,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.15,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
     });
     const waterMesh = new THREE.Mesh(water, waterMat);
     waterMesh.receiveShadow = true;
@@ -749,13 +765,20 @@ export class GeographyScene {
     // Subtle water bob + bird flight
     this.dioramas.push({
       group: g,
-      update: (dt) => {
+      update: (dt, e) => {
         for (const b of birds) {
           b.phaseOffset += dt * 0.6;
           b.bird.group.position.y = 2.5 + Math.sin(b.phaseOffset) * 0.3;
           b.bird.update(dt);
         }
-        waterMesh.position.y = 0.05 + Math.sin(Date.now() * 0.001) * 0.02;
+        // Gentle vertex ripple — living lagoon surface
+        for (let i = 0; i < waterPos.count; i++) {
+          const x = waterPos.getX(i);
+          const z = waterPos.getZ(i);
+          waterPos.setY(i, 0.05 + Math.sin(x * 2.6 + e * 1.5) * 0.02 + Math.cos(z * 3.2 + e * 1.1) * 0.015);
+        }
+        waterPos.needsUpdate = true;
+        water.computeVertexNormals();
       },
     });
 
@@ -812,12 +835,14 @@ export class GeographyScene {
     const water = new THREE.PlaneGeometry(0.8, 3.5);
     water.rotateX(-Math.PI / 2);
     water.translate(1.8, 0.03, 0.5);
-    const waterMat = new THREE.MeshStandardMaterial({
+    const waterMat = new THREE.MeshPhysicalMaterial({
       color: 0x4a8a9a,
-      roughness: 0.2,
-      metalness: 0.3,
+      roughness: 0.12,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.2,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.85,
     });
     g.add(new THREE.Mesh(water, waterMat));
 
@@ -875,7 +900,8 @@ export class GeographyScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#2a241a';
-    ctx.font = 'bold 54px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 48px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '5px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -896,7 +922,8 @@ export class GeographyScene {
     ctx.fillStyle = 'rgba(0,0,0,0)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#6a5a3a';
-    ctx.font = 'italic 32px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '500 28px "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '2px';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -935,23 +962,21 @@ export class GeographyScene {
     this._cameraTarget.look.copy(target.look);
     gsap.to(this._cameraPos, {
       x: target.pos.x, y: target.pos.y, z: target.pos.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
     gsap.to(this._cameraLook, {
       x: target.look.x, y: target.look.y, z: target.look.z,
-      duration, ease: 'power2.inOut',
+      duration, ease: 'power3.inOut', overwrite: 'auto',
     });
   }
 
   update(dt, t) {
     this._elapsed += dt;
-
     const camera = this.renderer.camera;
-    camera.position.x += (this._cameraPos.x - camera.position.x) * Math.min(1, dt * 5);
-    camera.position.y += (this._cameraPos.y - camera.position.y) * Math.min(1, dt * 5);
-    camera.position.z += (this._cameraPos.z - camera.position.z) * Math.min(1, dt * 5);
+    camera.position.x = damp(camera.position.x, this._cameraPos.x, 5, dt);
+    camera.position.y = damp(camera.position.y, this._cameraPos.y, 5, dt);
+    camera.position.z = damp(camera.position.z, this._cameraPos.z, 5, dt);
     camera.lookAt(this._cameraLook);
-
     for (const d of this.dioramas) {
       if (d.update) d.update(dt, this._elapsed);
     }
@@ -960,43 +985,29 @@ export class GeographyScene {
   async exit() {
     this.anim.killAll();
     this.audioManager.stopAllAmbience();
-
     if (this.map) {
       this.map.dispose();
       this.map = null;
     }
-
-    // Remove all dioramas and dividers
-    for (const d of this.dioramas) {
-      if (d.group && d.group.parent) d.group.parent.remove(d.group);
+    const groups = new Set();
+    for (const d of this.dioramas) if (d.group) groups.add(d.group);
+    for (const g of groups) {
+      if (g.parent) g.parent.remove(g);
+      disposeObject(g);
     }
     this.dioramas = [];
-
     for (const d of this.dividers) {
       this.renderer.scene.remove(d);
-      d.geometry.dispose();
-      d.material.dispose();
+      disposeObject(d);
     }
     this.dividers = [];
-
-    // Clean remaining scene children
-    const scene = this.renderer.scene;
-    for (const child of [...scene.children]) {
-      scene.remove(child);
-      if (child.geometry) child.geometry.dispose();
-      if (child.material) {
-        if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
-        else child.material.dispose();
-      }
-    }
-
-    for (const light of this.lights) {
-      scene.remove(light);
+    for (const l of this.lights) {
+      this.renderer.scene.remove(l);
+      if (l.target && l.target !== l) this.renderer.scene.remove(l.target);
     }
     this.lights = [];
-
-    scene.fog = null;
-    scene.background = null;
+    this.renderer.scene.fog = null;
+    this.renderer.scene.background = null;
   }
 
   dispose() {}

@@ -23,6 +23,10 @@ import { OpeningScene } from './openingScene.js';
 import { EnergyFlowScene } from './energyFlowScene.js';
 import { GeographyScene } from './geographyScene.js';
 import { BiomesScene } from './biomesScene.js';
+import gsap from 'gsap';
+
+const ICON_SOUND = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg>';
+const ICON_MUTED = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>';
 
 export class App {
   constructor() {
@@ -138,8 +142,10 @@ export class App {
   toggleMute() {
     const muted = this.audioManager.toggleMute();
     if (this.dom.iconMute) {
-      this.dom.iconMute.textContent = muted ? '🔇' : '🔊';
+      this.dom.iconMute.innerHTML = muted ? ICON_MUTED : ICON_SOUND;
     }
+    this.dom.btnMute.setAttribute('aria-pressed', String(muted));
+    this.dom.btnMute.title = muted ? 'Unmute (M)' : 'Mute (M)';
   }
 
   replay() {
@@ -159,19 +165,48 @@ export class App {
   // ── HUD API (called by PresentationController & scenes) ─
 
   showHUD() {
-    this.dom.hudTitle.classList.remove('hidden');
-    this.dom.hudProgress.classList.remove('hidden');
-    this.dom.hudControls.classList.remove('hidden');
+    const els = [this.dom.hudTitle, this.dom.hudProgress, this.dom.hudControls];
+    for (const el of els) el.classList.remove('hidden');
+    gsap.fromTo(
+      els,
+      { y: -18, opacity: 0 },
+      {
+        y: 0,
+        opacity: 1,
+        duration: 0.7,
+        ease: 'back.out(1.6)',
+        stagger: 0.08,
+        overwrite: 'auto',
+        clearProps: 'transform',
+      }
+    );
   }
-
   hideHUD() {
-    this.dom.hudTitle.classList.add('hidden');
-    this.dom.hudProgress.classList.add('hidden');
-    this.dom.hudControls.classList.add('hidden');
+    const els = [this.dom.hudTitle, this.dom.hudProgress, this.dom.hudControls];
+    gsap.killTweensOf(els);
+    for (const el of els) el.classList.add('hidden');
   }
 
   setSceneTitle(title) {
-    this.dom.sceneTitleText.textContent = title || '';
+    const el = this.dom.sceneTitleText;
+    const next = title || '';
+    if (el.textContent === next) return;
+    gsap.killTweensOf(el);
+    if (!el.textContent) {
+      el.textContent = next;
+      gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power3.out' });
+      return;
+    }
+    gsap.to(el, {
+      opacity: 0,
+      y: -8,
+      duration: 0.22,
+      ease: 'power2.in',
+      onComplete: () => {
+        el.textContent = next;
+        gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' });
+      },
+    });
   }
 
   setProgress(fraction, label = '') {

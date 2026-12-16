@@ -25,7 +25,7 @@ export class Renderer {
     // Colour-space-correct pipeline + cinematic tone mapping
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.06;
 
     // Soft shadows
     this.renderer.shadowMap.enabled = true;

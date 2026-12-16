@@ -10,12 +10,15 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MAT = new THREE.MeshStandardMaterial({
+const MAT = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
   flatShading: true,
-  roughness: 0.75,
+  roughness: 0.55,
   metalness: 0.05,
+  clearcoat: 0.35,
+  clearcoatRoughness: 0.5,
 });
+MAT.userData.shared = true;
 
 const WING_MAT = new THREE.MeshStandardMaterial({
   color: 0xdce8f2,
@@ -26,6 +29,7 @@ const WING_MAT = new THREE.MeshStandardMaterial({
   side: THREE.DoubleSide,
   depthWrite: false,
 });
+WING_MAT.userData.shared = true;
 
 function paint(geo, color) {
   const c = new THREE.Color(color);
@@ -143,8 +147,7 @@ export function createBee() {
   let wingPhase = 0;
   let hoverPhase = 0;
   let hovering = true;
-  const baseY = 0;
-  group.userData.baseY = baseY;
+  group.userData.baseY = group.userData.baseY ?? 0;
 
   function update(dt) {
     wingPhase += dt * 55;
@@ -155,7 +158,7 @@ export function createBee() {
     for (const w of wingsR) w.rotation.z =  0.35 + flap * 0.85;
 
     if (hovering) {
-      group.position.y = baseY + Math.sin(hoverPhase) * 0.04;
+      group.position.y = (group.userData.baseY ?? 0) + Math.sin(hoverPhase) * 0.04;
       group.rotation.z = Math.sin(hoverPhase * 0.7) * 0.04;
     }
   }
