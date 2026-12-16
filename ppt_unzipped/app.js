@@ -34,6 +34,7 @@ export class App {
     this._setupSystems();
     this._registerScenes();
     this._wireUI();
+    this._initFeedback();
   }
 
   // ── Boot ────────────────────────────────────────────────
@@ -58,6 +59,9 @@ export class App {
       sceneTitleText:$('scene-title-text'),
       progressFill:  $('progress-fill'),
       progressLabel: $('progress-label'),
+      progressDots:  $('progress-dots'),
+      kbdHint:       $('kbd-hint'),
+      canvasContainer: $('canvas-container'),
     };
   }
 
@@ -102,7 +106,7 @@ export class App {
     });
 
     // Persistent TAP button
-    this.dom.btnTap.addEventListener('click', () => this._tryTap());
+    this.dom.btnTap.addEventListener('click', (e) => this._tryTap(e));
 
     // Utility buttons
     this.dom.btnMute.addEventListener('click',       () => this.toggleMute());
@@ -120,10 +124,25 @@ export class App {
    * One TAP = exactly one step. If the TAP button is hidden (start/explore
    * screens) or disabled (mid-transition), silently ignore.
    */
-  _tryTap() {
+  _tryTap(e) {
     const tap = this.dom.btnTap;
     if (tap.classList.contains('hidden')) return;
     if (tap.disabled || tap.classList.contains('is-disabled')) return;
+
+    // Perceptible feedback: ripple + haptic + soft thock + spring return
+    this._hideKbdHint();
+    this._spawnRipple(tap, e);
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) {} }
+    this.audioManager.play('tapClick');
+    gsap.fromTo(tap, { scale: 0.95 }, {
+      scale: 1,
+      duration: 0.5,
+      ease: 'back.out(3)',
+      overwrite: 'auto',
+      onStart: () => { tap.style.transition = 'none'; },
+      clearProps: 'transform,transition',
+    });
+
     this.presentationController.tap();
   }
 
@@ -209,19 +228,50 @@ export class App {
     });
   }
 
-  setProgress(fraction, label = '') {
+  setProgress(fraction, label = '', totalSteps = 0, stepIndex = 0) {
     const f = Math.max(0, Math.min(1, fraction));
     this.dom.progressFill.style.width = `${Math.round(f * 100)}%`;
-    this.dom.progressLabel.textContent = label;
+
+    // Measured pace → honest per-scene time estimate for the presenter
+    const clock = this._stepClock;
+    const now = performance.now();
+    if (totalSteps !== clock.total || stepIndex === 0) {
+      clock.total = totalSteps;
+      clock.durations = [];
+      clock.lastAt = now;
+    } else if (stepIndex > clock.step && clock.lastAt) {
+      clock.durations.push(now - clock.lastAt);
+      clock.lastAt = now;
+    }
+    clock.step = stepIndex;
+
+    let text = label;
+    if (totalSteps > 0 && stepIndex < totalSteps) {
+      const avg = clock.durations.length
+        ? clock.durations.reduce((a, b) => a + b, 0) / clock.durations.length
+        : 6000;
+      const remain = Math.max(1, Math.round((avg * (totalSteps - stepIndex)) / 1000));
+      text += ` · ~${remain}s`;
+    }
+    this.dom.progressLabel.textContent = text;
+    this._renderDots(totalSteps, stepIndex);
   }
 
   setTapVisible(visible) {
-    this.dom.btnTap.classList.toggle('hidden', !visible);
+    const tap = this.dom.btnTap;
+    const wasHidden = tap.classList.contains('hidden');
+    tap.classList.toggle('hidden', !visible);
+    if (visible && wasHidden) this._pulseTapReady();
+    if (!visible) this._hideKbdHint();
   }
-
   setTapEnabled(enabled) {
-    this.dom.btnTap.disabled = !enabled;
-    this.dom.btnTap.classList.toggle('is-disabled', !enabled);
+    const tap = this.dom.btnTap;
+    const wasDisabled = tap.disabled;
+    tap.disabled = !enabled;
+    tap.classList.toggle('is-disabled', !enabled);
+    if (enabled && wasDisabled) this._pulseTapReady();
+    if (!enabled) this._hideKbdHint();
+    else this._resetIdleTimer();
   }
 
   showStartScreen()   { this.dom.startScreen.classList.remove('hidden'); }
@@ -233,8 +283,103 @@ export class App {
   // GSAP animates opacity on the returned element. Caller sets the
   // colour first (white for START→forest, black for EXPLORE→Scene 1).
 
+  // ── Phase 3: feedback systems ───────────────────────────
+  _initFeedback() {
+    this._idleDelay = 4000;
+    this._idleTimer = null;
+    this._hintAllowed = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    this._stepClock = { total: 0, step: 0, lastAt: 0, durations: [] };
+
+    const activity = () => this._onActivity();
+    window.addEventListener('pointerdown', activity, { passive: true });
+    window.addEventListener('keydown', activity);
+
+    this._syncFullscreenIcon();
+    document.addEventListener('fullscreenchange', () => this._syncFullscreenIcon());
+  }
+
+  _onActivity() {
+    this._hideKbdHint();
+    this._resetIdleTimer();
+  }
+
+  _resetIdleTimer() {
+    if (this._idleTimer) clearTimeout(this._idleTimer);
+    if (!this._hintAllowed) return;
+    this._idleTimer = setTimeout(() => this._showKbdHint(), this._idleDelay);
+  }
+
+  _showKbdHint() {
+    const tap = this.dom.btnTap;
+    if (tap.classList.contains('hidden') || tap.disabled) return;
+    this.dom.kbdHint?.classList.add('visible');
+  }
+
+  _hideKbdHint() {
+    this.dom.kbdHint?.classList.remove('visible');
+  }
+
+  _spawnRipple(btn, e) {
+    const rect = btn.getBoundingClientRect();
+    const x = (e && typeof e.clientX === 'number') ? e.clientX - rect.left : rect.width / 2;
+    const y = (e && typeof e.clientY === 'number') ? e.clientY - rect.top : rect.height / 2;
+    const size = Math.max(rect.width, rect.height) * 2.2;
+    const r = document.createElement('span');
+    r.className = 'tap-ripple';
+    r.style.width = r.style.height = `${size}px`;
+    r.style.left = `${x - size / 2}px`;
+    r.style.top = `${y - size / 2}px`;
+    btn.appendChild(r);
+    r.addEventListener('animationend', () => r.remove(), { once: true });
+  }
+
+  _pulseTapReady() {
+    const tap = this.dom.btnTap;
+    tap.classList.remove('is-ready');
+    void tap.offsetWidth; // restart the pulse animation
+    tap.classList.add('is-ready');
+    setTimeout(() => tap.classList.remove('is-ready'), 950);
+  }
+
+  _renderDots(total, current) {
+    const wrap = this.dom.progressDots;
+    if (!wrap) return;
+    if (total <= 0) { wrap.innerHTML = ''; return; }
+    if (wrap.childElementCount !== total) {
+      wrap.innerHTML = '';
+      for (let i = 0; i < total; i++) {
+        const d = document.createElement('span');
+        d.className = 'progress-dot';
+        wrap.appendChild(d);
+      }
+    }
+    [...wrap.children].forEach((d, i) => {
+      d.classList.toggle('done', i < current);
+      d.classList.toggle('current', i === current);
+    });
+  }
+
+  _syncFullscreenIcon() {
+    const btn = this.dom.btnFullscreen;
+    const span = btn?.querySelector('span');
+    if (!span) return;
+    const active = !!document.fullscreenElement;
+    const expand = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
+    const compress = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
+    span.innerHTML = active ? compress : expand;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.title = active ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+  }
+
   getFlash()               { return this.dom.flash; }
-  setFlashColor(color)     { this.dom.flash.style.background = color; }
+  setFlashColor(color) {
+    const flash = this.dom.flash;
+    flash.style.background = color;
+    // White light blends additively; black blends like ink over paper.
+    flash.style.mixBlendMode =
+      (color === '#ffffff' || color === 'white') ? 'screen' :
+      (color === '#000000' || color === 'black') ? 'multiply' : 'normal';
+  }
   setFlashOpacity(opacity) {
     this.dom.flash.style.opacity = String(Math.max(0, Math.min(1, opacity)));
   }

@@ -47,6 +47,7 @@
       <div id="progress-fill"></div>
     </div>
     <span id="progress-label"></span>
+    <div id="progress-dots" aria-hidden="true"></div>
   </div>
 
   <!-- ───────────── HUD : CONTROLS (top-right) ───────────── -->
@@ -84,6 +85,9 @@
     <span class="tap-main">TAP</span>
     <span class="tap-hint">Space / →</span>
   </button>
+
+  <!-- ───────────── IDLE KEYBOARD HINT (desktop only, auto-hides) ───────────── -->
+  <div id="kbd-hint" aria-hidden="true">Space / → advance &nbsp;·&nbsp; R replay &nbsp;·&nbsp; M mute &nbsp;·&nbsp; F fullscreen</div>
 
   <!-- ───────────── BOOT ───────────── -->
   <script type="module" src="./main.js"></script>

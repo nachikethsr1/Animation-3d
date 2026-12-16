@@ -120,7 +120,7 @@ export class PresentationController {
       if (!ok) throw new Error('Could not enter energyFlow scene');
 
       // Fade from black → Scene 1
-      await this._fadeFromFlash(1.5);
+      await this._fadeFromFlash(1.4);
 
       // Reveal HUD + title + progress
       this.app.showHUD();
@@ -201,7 +201,12 @@ export class PresentationController {
     const flow = SCENE_FLOW[this.sceneKey];
     if (!flow || flow.steps.length === 0) return;
     const frac = this.stepIndex / flow.steps.length;
-    this.app.setProgress(frac, `STEP ${this.stepIndex} / ${flow.steps.length}`);
+    this.app.setProgress(
+      frac,
+      `STEP ${this.stepIndex} / ${flow.steps.length}`,
+      flow.steps.length,
+      this.stepIndex
+    );
   }
 
   async _advanceToNextScene() {
@@ -227,7 +232,7 @@ export class PresentationController {
       const ok = await this.sceneManager.switchTo(nextKey);
       if (!ok) throw new Error(`Could not enter ${nextKey}`);
 
-      await this._fadeFromFlash(1.2);
+      await this._fadeFromFlash(1.4);
 
       this.app.setSceneTitle(SCENE_FLOW[nextKey].title);
       this._updateProgress();
@@ -262,7 +267,7 @@ export class PresentationController {
       // Button continuously expands for exactly 3 seconds
       tl.to(btn, {
         scale: 40,
-        filter: 'brightness(2.5)',
+        filter: 'brightness(2.5) blur(3px)',
         boxShadow: '0 0 120px 60px rgba(255,255,255,1)',
         duration: 3,
         ease: 'power2.in',
@@ -300,7 +305,7 @@ export class PresentationController {
 
       tl.to(btn, {
         scale: 40,
-        filter: 'brightness(3)',
+        filter: 'brightness(3) blur(3px)',
         boxShadow: '0 0 120px 60px rgba(0,0,0,1)',
         duration: 3,
         ease: 'power2.in',
@@ -323,12 +328,10 @@ export class PresentationController {
       const flash = this.app.getFlash();
       this.app.setFlashColor('#ffffff');
       this.app.setFlashOpacity(0);
-
       this.audioManager.play('transition');
-
       gsap.timeline({ onComplete: () => resolve() })
-        .to(flash, { opacity: 1, duration: 0.5, ease: 'power2.in' })
-        .to(flash, { opacity: 1, duration: 0.1, ease: 'none' }); // brief hold
+        .to(flash, { opacity: 1, duration: 0.55, ease: 'power3.in' })
+        .to(flash, { opacity: 1, duration: 0.15, ease: 'none' }); // brief hold
     });
   }
 
@@ -338,10 +341,23 @@ export class PresentationController {
   _fadeFromFlash(duration = 1.5) {
     return new Promise((resolve) => {
       const flash = this.app.getFlash();
+      const stage = this.app.dom.canvasContainer;
+      // Cinematic focus-pull: the world resolves from soft to sharp
+      // as the flash lifts. Skipped for reduced-motion users.
+      if (stage && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        gsap.fromTo(stage, { filter: 'blur(6px)' }, {
+          filter: 'blur(0px)',
+          duration: duration * 0.7,
+          ease: 'power2.out',
+          overwrite: 'auto',
+          clearProps: 'filter',
+        });
+      }
       gsap.to(flash, {
         opacity: 0,
         duration,
-        ease: 'power2.out',
+        ease: 'power3.out',
+        overwrite: 'auto',
         onComplete: () => {
           this.app.setFlashOpacity(0);
           resolve();
