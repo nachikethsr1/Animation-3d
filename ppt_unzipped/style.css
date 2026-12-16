@@ -1,0 +1,293 @@
+/* ============================================================
+   THE LIVING PLANET — style.css
+   Global reset, 3D stage, HUD, TAP button, opening screens,
+   transition flash overlay, responsive rules.
+   ============================================================ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: #111;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:root {
+  --hud-fg: #1a1a1a;
+  --hud-bg: rgba(255, 255, 255, 0.72);
+  --hud-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+  --hud-radius: 999px;
+}
+
+.hidden { display: none !important; }
+
+/* ───────────── 3D STAGE ───────────── */
+
+#canvas-container {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+#scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+/* ───────────── HUD SHARED ───────────── */
+
+.hud { pointer-events: none; }
+
+/* ───────────── HUD : SCENE TITLE ───────────── */
+
+#hud-title {
+  position: fixed;
+  top: clamp(14px, 2.6vh, 36px);
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: max-content;
+  max-width: 92vw;
+  z-index: 60;
+  padding: 10px 26px;
+  border-radius: var(--hud-radius);
+  background: var(--hud-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-fg);
+  font-size: clamp(18px, 2vw, 32px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ───────────── HUD : PROGRESS ───────────── */
+
+#hud-progress {
+  position: fixed;
+  top: clamp(14px, 2.6vh, 36px);
+  left: clamp(14px, 2.4vw, 36px);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: var(--hud-radius);
+  background: var(--hud-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-fg);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.progress-track {
+  width: 72px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+#progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: #111;
+  transition: width 0.5s ease;
+}
+
+#progress-label { white-space: nowrap; }
+
+/* ───────────── HUD : CONTROLS ───────────── */
+
+#hud-controls {
+  position: fixed;
+  top: clamp(14px, 2.6vh, 36px);
+  right: clamp(14px, 2.4vw, 36px);
+  z-index: 70;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-fg);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.15s ease, background 0.2s ease;
+}
+
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.92);
+  transform: translateY(-1px);
+}
+
+.icon-btn:active { transform: scale(0.94); }
+
+/* ───────────── OPENING SCREENS ───────────── */
+
+.overlay-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#explore-screen { background: #fff; }
+
+.minimal-btn {
+  position: relative;
+  width: 180px;
+  height: 60px;
+  border: none;
+  border-radius: 12px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transform-origin: center center;
+  will-change: transform, filter, box-shadow;
+  transition: filter 0.2s ease;
+}
+
+.minimal-btn .btn-label {
+  display: inline-block;
+  will-change: opacity;
+}
+
+.minimal-btn.light {
+  background: #fff;
+  color: #000;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
+}
+
+.minimal-btn.dark {
+  background: #000;
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.9) inset;
+}
+
+.minimal-btn:hover { filter: brightness(1.06); }
+
+/* ───────────── TRANSITION FLASH ───────────── */
+
+/* JS sets background to #fff or #000 before fading it in. */
+#flash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+/* ───────────── PERSISTENT TAP BUTTON ───────────── */
+
+.tap-btn {
+  position: fixed;
+  right: clamp(18px, 2.6vw, 44px);
+  bottom: clamp(18px, 2.6vh, 44px);
+  z-index: 80;
+  min-width: 118px;
+  height: 64px;
+  padding: 0 30px;
+  border: none;
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.22), 0 0 0 1.5px rgba(0, 0, 0, 0.06);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: transform 0.15s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+.tap-btn .tap-main {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  line-height: 1;
+}
+
+.tap-btn .tap-hint {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  line-height: 1;
+}
+
+.tap-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28), 0 0 0 1.5px rgba(0, 0, 0, 0.06);
+}
+
+.tap-btn:active { transform: scale(0.96); }
+
+/* Temporarily disabled during transitions — still visible, just inert. */
+.tap-btn:disabled,
+.tap-btn.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* ───────────── RESPONSIVE ───────────── */
+
+@media (max-width: 720px) {
+  .minimal-btn { width: 150px; height: 54px; font-size: 14px; }
+  .icon-btn { width: 38px; height: 38px; font-size: 15px; }
+  .tap-btn { min-width: 96px; height: 56px; padding: 0 20px; }
+  .tap-btn .tap-main { font-size: 13px; }
+  .tap-btn .tap-hint { display: none; }
+  #hud-progress .progress-track { width: 48px; }
+}

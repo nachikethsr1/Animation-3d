@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <title>The Living Planet</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+
+  <!--
+    Pinned ES module imports (NO npm / NO Vite / NO build step).
+    - "three"        → Three.js core ESM build
+    - "three/addons" → Three.js example modules (only if ever needed)
+    - "gsap"         → GSAP 3 ESM entry
+    The import map must appear BEFORE any <script type="module">.
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+      "gsap": "https://unpkg.com/gsap@3.12.5/index.js"
+    }
+  }
+  </script>
+</head>
+<body>
+
+  <!-- ───────────── 3D STAGE ───────────── -->
+  <div id="canvas-container">
+    <canvas id="scene-canvas"></canvas>
+  </div>
+
+  <!-- ───────────── HUD : SCENE TITLE (top-center) ───────────── -->
+  <header id="hud-title" class="hud hidden" aria-live="polite">
+    <span id="scene-title-text"></span>
+  </header>
+
+  <!-- ───────────── HUD : PROGRESS (top-left) ───────────── -->
+  <div id="hud-progress" class="hud hidden" aria-hidden="true">
+    <div class="progress-track">
+      <div id="progress-fill"></div>
+    </div>
+    <span id="progress-label"></span>
+  </div>
+
+  <!-- ───────────── HUD : CONTROLS (top-right) ───────────── -->
+  <div id="hud-controls" class="hud hidden">
+    <button id="btn-mute" class="icon-btn" type="button" title="Mute / Unmute (M)" aria-label="Toggle mute">
+      <span id="icon-mute">🔊</span>
+    </button>
+    <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation">
+      <span>⟲</span>
+    </button>
+    <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen">
+      <span>⛶</span>
+    </button>
+  </div>
+
+  <!-- ───────────── OPENING : START SCREEN (pure black, one white button) ───────────── -->
+  <div id="start-screen" class="overlay-screen">
+    <button id="btn-start" class="minimal-btn light" type="button">
+      <span class="btn-label">START</span>
+    </button>
+  </div>
+
+  <!-- ───────────── OPENING : EXPLORE SCREEN (pure white, one black button) ───────────── -->
+  <div id="explore-screen" class="overlay-screen hidden">
+    <button id="btn-explore" class="minimal-btn dark" type="button">
+      <span class="btn-label">EXPLORE</span>
+    </button>
+  </div>
+
+  <!-- ───────────── TRANSITION FLASH (white or black fade cover) ───────────── -->
+  <div id="flash-overlay" aria-hidden="true"></div>
+
+  <!-- ───────────── PERSISTENT TAP BUTTON (bottom-right) ───────────── -->
+  <button id="btn-tap" class="tap-btn hidden" type="button" aria-label="Tap to continue">
+    <span class="tap-main">TAP</span>
+    <span class="tap-hint">Space / →</span>
+  </button>
+
+  <!-- ───────────── BOOT ───────────── -->
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,0 +1,366 @@
+/**
+ * THE LIVING PLANET — presentationController.js
+ *
+ * The brain. Single source of truth for:
+ *   - which scene is active
+ *   - which step within that scene
+ *   - whether an animation is in progress (busy flag)
+ *   - START / EXPLORE / TAP / replay flows
+ *
+ * Contract with scene modules:
+ *   enter(options)     → async, build + reveal the scene
+ *   playStep(stepId)   → async, run one named TAP step
+ *   exit()             → async, stop timelines & audio
+ *   dispose()          → sync,  release geometries/materials
+ *   update(dt, t)      → sync,  per-frame animation
+ *
+ * One TAP = exactly one step. Overlapping taps are ignored.
+ * No random behaviour — every transition is deterministic.
+ */
+
+import gsap from 'gsap';
+import { delay } from './animationHelpers.js';
+
+// ── Scene / step flow ───────────────────────────────────────
+// Each scene has an ordered list of TAP-driven steps.
+// `nextScene` is where the scene goes after its last step completes
+// AND the presenter presses TAP one more time.
+
+const SCENE_FLOW = {
+  opening: {
+    title: null,
+    steps: ['MOUNTAIN_DISAPPEAR'],
+    nextScene: null, // handled by EXPLORE button
+  },
+  energyFlow: {
+    title: 'ENERGY FLOW',
+    steps: [
+      'ZOOM_TO_PLANTS',
+      'SHOW_DEER',
+      'SHOW_TIGER',
+      'SHOW_DINOSAUR',
+      'ENERGY_TRANSFER',
+      'SHOW_COMPLETE_PYRAMID',
+    ],
+    nextScene: 'geography',
+  },
+  geography: {
+    title: 'GEOGRAPHICAL REGIONS',
+    steps: ['SHOW_REGION_COMPARISON'],
+    nextScene: 'biomes',
+  },
+  biomes: {
+    title: 'BIOMES AND LIVING BEINGS',
+    steps: ['SHOW_NATURAL_INTERACTIONS', 'SHOW_HUMAN_ACTIVITIES'],
+    nextScene: null, // end of presentation
+  },
+};
+
+export class PresentationController {
+  constructor({ app, sceneManager, audioManager }) {
+    this.app = app;
+    this.sceneManager = sceneManager;
+    this.audioManager = audioManager;
+
+    this.sceneKey = null;   // null = not started yet
+    this.stepIndex = 0;
+    this.started = false;
+    this.ended = false;
+    this.busy = false;      // true while an animation is running
+  }
+
+  // ── START button ───────────────────────────────────────
+
+  async startPresentation() {
+    if (this.started) return;
+    this.started = true;
+    this.busy = true;
+
+    try {
+      // 3-second button expansion → white flash at opacity 1
+      await this._playStartExpansion();
+
+      // Build opening scene behind the white flash
+      this.sceneKey = 'opening';
+      this.stepIndex = 0;
+      const ok = await this.sceneManager.switchTo('opening');
+      if (!ok) throw new Error('Could not enter opening scene');
+
+      // Fade from white → forest reveal
+      await this._fadeFromFlash(2.0);
+
+      // Now the presenter can trigger the mountain disappearance
+      this.app.setTapVisible(true);
+      this.app.setTapEnabled(true);
+    } catch (err) {
+      console.error('[PresentationController] startPresentation failed:', err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ── EXPLORE button (after mountain disappears) ─────────
+
+  async explore() {
+    if (this.busy) return;
+    if (this.sceneKey !== 'opening') return;
+    if (this.stepIndex < SCENE_FLOW.opening.steps.length) return; // not ready
+
+    this.busy = true;
+
+    try {
+      // 3-second button expansion → black flash at opacity 1
+      await this._playExploreExpansion();
+      this.app.hideExploreScreen();
+
+      // Switch to Scene 1 behind the black flash
+      this.sceneKey = 'energyFlow';
+      this.stepIndex = 0;
+      const ok = await this.sceneManager.switchTo('energyFlow');
+      if (!ok) throw new Error('Could not enter energyFlow scene');
+
+      // Fade from black → Scene 1
+      await this._fadeFromFlash(1.5);
+
+      // Reveal HUD + title + progress
+      this.app.showHUD();
+      this.app.setSceneTitle(SCENE_FLOW.energyFlow.title);
+      this._updateProgress();
+
+      // TAP becomes active
+      this.app.setTapVisible(true);
+      this.app.setTapEnabled(true);
+    } catch (err) {
+      console.error('[PresentationController] explore failed:', err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ── Persistent TAP button ─────────────────────────────
+
+  async tap() {
+    if (this.busy) return;
+    if (!this.started) return;
+    if (this.ended) return;
+
+    const flow = SCENE_FLOW[this.sceneKey];
+    if (!flow) return;
+
+    const scene = this.sceneManager.getActiveScene();
+    if (!scene) return;
+
+    // If all steps in this scene are done, TAP advances to the next scene
+    if (this.stepIndex >= flow.steps.length) {
+      await this._advanceToNextScene();
+      return;
+    }
+
+    const stepId = flow.steps[this.stepIndex];
+    this.busy = true;
+    this.app.setTapEnabled(false);
+
+    let shouldReenableTap = true;
+
+    try {
+      await scene.playStep(stepId);
+      this.stepIndex++;
+      this._updateProgress();
+
+      // Opening special case: the last step triggers EXPLORE
+      if (this.sceneKey === 'opening' && this.stepIndex >= flow.steps.length) {
+        await this._fadeToWhite(1.0);
+        this.app.showExploreScreen();
+        this.app.setTapVisible(false);
+        shouldReenableTap = false;
+      }
+    } catch (err) {
+      console.error(`[PresentationController] step "${stepId}" failed:`, err);
+    } finally {
+      this.busy = false;
+      if (
+        shouldReenableTap &&
+        !this.app.dom.btnTap.classList.contains('hidden')
+      ) {
+        this.app.setTapEnabled(true);
+      }
+    }
+  }
+
+  // ── Replay / reset ─────────────────────────────────────
+
+  replay() {
+    // Full reload is the safest reset — clears every scene, timeline,
+    // audio node, and event listener in one go.
+    window.location.reload();
+  }
+
+  // ── Internal helpers ───────────────────────────────────
+
+  _updateProgress() {
+    const flow = SCENE_FLOW[this.sceneKey];
+    if (!flow || flow.steps.length === 0) return;
+    const frac = this.stepIndex / flow.steps.length;
+    this.app.setProgress(frac, `STEP ${this.stepIndex} / ${flow.steps.length}`);
+  }
+
+  async _advanceToNextScene() {
+    const flow = SCENE_FLOW[this.sceneKey];
+    const nextKey = flow.nextScene;
+
+    if (!nextKey) {
+      // Presentation complete
+      this.ended = true;
+      this.app.setTapEnabled(false);
+      return;
+    }
+
+    this.busy = true;
+    this.app.setTapEnabled(false);
+
+    try {
+      // Brief white transition into the next scene
+      await this._playSceneTransition();
+
+      this.sceneKey = nextKey;
+      this.stepIndex = 0;
+      const ok = await this.sceneManager.switchTo(nextKey);
+      if (!ok) throw new Error(`Could not enter ${nextKey}`);
+
+      await this._fadeFromFlash(1.2);
+
+      this.app.setSceneTitle(SCENE_FLOW[nextKey].title);
+      this._updateProgress();
+      this.app.setTapEnabled(true);
+    } catch (err) {
+      console.error('[PresentationController] advance failed:', err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ── Button expansion choreography ──────────────────────
+
+  _playStartExpansion() {
+    return new Promise((resolve) => {
+      const btn = this.app.dom.btnStart;
+      const label = btn.querySelector('.btn-label');
+      const flash = this.app.getFlash();
+
+      this.app.setFlashColor('#ffffff');
+      this.app.setFlashOpacity(0);
+
+      this.audioManager.play('startRise', { duration: 3 });
+
+      const tl = gsap.timeline({
+        onComplete: () => {
+          this.app.hideStartScreen();
+          resolve();
+        },
+      });
+
+      // Button continuously expands for exactly 3 seconds
+      tl.to(btn, {
+        scale: 40,
+        filter: 'brightness(2.5)',
+        boxShadow: '0 0 120px 60px rgba(255,255,255,1)',
+        duration: 3,
+        ease: 'power2.in',
+      }, 0)
+      .to(label, {
+        opacity: 0,
+        duration: 1.2,
+        ease: 'power2.in',
+      }, 0.4)
+      // White flash fades in over the last 0.8s → hits full white at 3.0s
+      .to(flash, {
+        opacity: 1,
+        duration: 0.8,
+        ease: 'power2.in',
+      }, 2.2)
+      // Soft impact exactly as the flash fills the screen
+      .add(() => this.audioManager.play('flashImpact'), 3.0);
+    });
+  }
+
+  _playExploreExpansion() {
+    return new Promise((resolve) => {
+      const btn = this.app.dom.btnExplore;
+      const label = btn.querySelector('.btn-label');
+      const flash = this.app.getFlash();
+
+      this.app.setFlashColor('#000000');
+      this.app.setFlashOpacity(0);
+
+      this.audioManager.play('exploreReverse', { duration: 3 });
+
+      const tl = gsap.timeline({
+        onComplete: () => resolve(),
+      });
+
+      tl.to(btn, {
+        scale: 40,
+        filter: 'brightness(3)',
+        boxShadow: '0 0 120px 60px rgba(0,0,0,1)',
+        duration: 3,
+        ease: 'power2.in',
+      }, 0)
+      .to(label, {
+        opacity: 0,
+        duration: 1.2,
+        ease: 'power2.in',
+      }, 0.4)
+      .to(flash, {
+        opacity: 1,
+        duration: 0.8,
+        ease: 'power2.in',
+      }, 2.2);
+    });
+  }
+
+  _playSceneTransition() {
+    return new Promise((resolve) => {
+      const flash = this.app.getFlash();
+      this.app.setFlashColor('#ffffff');
+      this.app.setFlashOpacity(0);
+
+      this.audioManager.play('transition');
+
+      gsap.timeline({ onComplete: () => resolve() })
+        .to(flash, { opacity: 1, duration: 0.5, ease: 'power2.in' })
+        .to(flash, { opacity: 1, duration: 0.1, ease: 'none' }); // brief hold
+    });
+  }
+
+  // ── Flash helpers ──────────────────────────────────────
+
+  /** Assumes the flash is currently at opacity 1. Fades it out. */
+  _fadeFromFlash(duration = 1.5) {
+    return new Promise((resolve) => {
+      const flash = this.app.getFlash();
+      gsap.to(flash, {
+        opacity: 0,
+        duration,
+        ease: 'power2.out',
+        onComplete: () => {
+          this.app.setFlashOpacity(0);
+          resolve();
+        },
+      });
+    });
+  }
+
+  /** Assumes the flash is currently at opacity 0. Fades it to white. */
+  _fadeToWhite(duration = 1.0) {
+    return new Promise((resolve) => {
+      const flash = this.app.getFlash();
+      this.app.setFlashColor('#ffffff');
+      gsap.to(flash, {
+        opacity: 1,
+        duration,
+        ease: 'power2.inOut',
+        onComplete: () => resolve(),
+      });
+    });
+  }
+}
