@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { getQuality } from './qualityManager.js';
 
 // ── Geometry builders ──────────────────────────────────────

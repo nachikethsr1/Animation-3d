@@ -15,7 +15,7 @@
 
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { createBee } from './beeModel.js';
 import { createBird } from './birdModel.js';
 import { createFarmer, createWorker, createExcavator } from './humanActivityModels.js';
@@ -70,7 +70,7 @@ function merge(parts) {
   }
 }
 
-const SECTION_X = { left: -5, center: 0, right: 5 };
+const SECTION_X = { left: -5.5, center: 0, right: 5.5 };
 
 export class BiomesScene {
   constructor({ app, renderer, sceneManager, audioManager, controller }) {
@@ -99,6 +99,11 @@ export class BiomesScene {
   async enter() {
     const scene = this.renderer.scene;
     const camera = this.renderer.camera;
+    this.sectionGroups = [];
+    this.lights = [];
+    this._updaters = [];
+    this.activeSections = null;
+    this._elapsed = 0;
 
     scene.background = new THREE.Color(BG_COLOR);
     scene.fog = new THREE.FogExp2(BG_COLOR, 0.03);
@@ -263,40 +268,45 @@ export class BiomesScene {
   }
 
   async playStep(stepId) {
-    if (stepId === 'SHOW_NATURAL_INTERACTIONS') {
+    if (stepId === 'SHOW_NATURAL_INTERACTIONS' || stepId === 'SHOW_POLLINATION') {
       await this._showNaturalInteractions();
+      this._moveCamera({ pos: new THREE.Vector3(-5.5, 3.8, 8.2), look: new THREE.Vector3(-5.5, 1.5, 0) }, 1.4);
+      await delay(1400);
+    } else if (stepId === 'SHOW_SEED_DISPERSAL') {
+      if (this.activeSections !== 'natural') await this._showNaturalInteractions();
+      this._moveCamera({ pos: new THREE.Vector3(0, 4.1, 8.5), look: new THREE.Vector3(0, 1.4, 0) }, 1.3);
+      await delay(1300);
+    } else if (stepId === 'SHOW_NUTRIENT_RECYCLING') {
+      if (this.activeSections !== 'natural') await this._showNaturalInteractions();
+      this._moveCamera({ pos: new THREE.Vector3(5.5, 3.5, 8.0), look: new THREE.Vector3(5.5, 1.2, 0) }, 1.3);
+      await delay(1300);
+    } else if (stepId === 'REVEAL_CONNECTED_ECOSYSTEM') {
+      if (this.activeSections !== 'natural') await this._showNaturalInteractions();
+      this._moveCamera({ pos: new THREE.Vector3(0, 10.5, 21), look: new THREE.Vector3(0, 1.7, 0) }, 1.8);
+      await delay(1800);
     } else if (stepId === 'SHOW_HUMAN_ACTIVITIES') {
       await this._showHumanActivities();
     }
   }
 
   async _showNaturalInteractions() {
-    // Fade out forest (hide)
-    if (this.forestGroup) {
-      gsap.to(this.forestGroup.position, { y: -10, duration: 0.8, ease: 'power2.in' });
-      await delay(800);
-      this.forestGroup.visible = false;
+    if (this.activeSections !== 'natural') {
+      this.activeSections = 'natural';
+      this._buildNaturalSections();
+      this.audioManager.startAmbience('bee');
+      this.audioManager.setAmbienceLevel('bee', 1);
     }
-
-    this.activeSections = 'natural';
-    this._buildNaturalSections();
-    // Pollination bee takes the spotlight — bring the buzz up
-    this.audioManager.startAmbience('bee');
-    this.audioManager.setAmbienceLevel('bee', 1);
-
     this._moveCamera(
-      { pos: new THREE.Vector3(0, 5, 14), look: new THREE.Vector3(0, 2, 0) },
-      1.5
+      { pos: new THREE.Vector3(-5.5, 3.8, 8.2), look: new THREE.Vector3(-5.5, 1.5, 0) },
+      1.4
     );
-
-    await delay(1500);
+    await delay(1400);
   }
 
   _buildNaturalSections() {
     this._buildPollinationSection();
     this._buildSeedDispersalSection();
     this._buildNutrientSection();
-    this._buildSectionDividers();
   }
 
   _buildPollinationSection() {
@@ -305,12 +315,6 @@ export class BiomesScene {
     g.position.set(x, 0, 0);
     this.renderer.scene.add(g);
     this.sectionGroups.push(g);
-
-    // Ground
-    const ground = new THREE.PlaneGeometry(4.2, 3.5);
-    ground.rotateX(-Math.PI / 2);
-    paint(ground, 0x3a5a2a);
-    g.add(new THREE.Mesh(merge([ground]), MAT));
 
     // 2 flowers
     const flowerPositions = [
@@ -424,12 +428,6 @@ export class BiomesScene {
     g.position.set(x, 0, 0);
     this.renderer.scene.add(g);
     this.sectionGroups.push(g);
-
-    // Ground
-    const ground = new THREE.PlaneGeometry(4.2, 3.5);
-    ground.rotateX(-Math.PI / 2);
-    paint(ground, 0x4a5a2a);
-    g.add(new THREE.Mesh(merge([ground]), MAT));
 
     // Fruit branch — vertical stem with leaves + red fruits
     const branchStem = new THREE.CylinderGeometry(0.1, 0.14, 2.5, 6);
@@ -711,7 +709,6 @@ export class BiomesScene {
     this._buildFarmingSection();
     this._buildConstructionSection();
     this._buildMiningSection();
-    this._buildSectionDividers();
   }
 
   _buildFarmingSection() {
@@ -753,7 +750,7 @@ export class BiomesScene {
       update: (dt) => {
         farmer.update(dt);
         // Crops sway gently
-        cropMesh.rotation.z = Math.sin(Date.now() * 0.002) * 0.01;
+        cropMesh.rotation.z = Math.sin(this._elapsed * 2.0) * 0.01;
       },
     });
 

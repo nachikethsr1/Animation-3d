@@ -1,53 +1,70 @@
 /**
  * THE LIVING PLANET — animationHelpers.js
- * Tiny pure utilities shared by scenes and the controller.
+ * Small utilities shared by scenes and the presentation controller.
  */
+let _animationPaused = false;
+const _pendingDelays = new Set();
 
-/** Promise that resolves after `ms` milliseconds. */
+/** Freeze/resume Promise delays alongside the application animation clock. */
+export function setAnimationPaused(paused) {
+  const next = Boolean(paused);
+  if (next === _animationPaused) return;
+  _animationPaused = next;
+  for (const waiter of _pendingDelays) next ? waiter.pause() : waiter.resume();
+}
+
+/** Promise that resolves after `ms` active (not paused) milliseconds. */
 export function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Linear interpolation. */
-export function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-/** Clamp to [min, max]. */
-export function clamp(v, min, max) {
-  return Math.max(min, Math.min(max, v));
-}
-
-/** Smoothstep — 0..1 → 0..1 with ease in/out. */
-export function smoothstep(t) {
-  const x = clamp(t, 0, 1);
-  return x * x * (3 - 2 * x);
-}
-
-/**
- * Frame-rate-independent damping.
- * Pulls `current` toward `target` smoothly without overshoot.
- * Use in update(dt): pos.x = damp(pos.x, target.x, 6, dt)
- */
-export function damp(current, target, lambda, dt) {
-  return current + (target - current) * (1 - Math.exp(-lambda * dt));
-}
-
-/**
- * Await a GSAP tween or timeline.
- * Works whether or not the animation has already completed.
- */
-export function awaitGsap(anim) {
   return new Promise((resolve) => {
-    if (anim.progress && anim.progress() >= 1) {
+    let remaining = Math.max(0, Number(ms) || 0);
+    let timer = null;
+    let startedAt = 0;
+    let settled = false;
+    const now = () => globalThis.performance?.now?.() ?? Date.now();
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      _pendingDelays.delete(waiter);
       resolve();
-      return;
-    }
-    anim.eventCallback('onComplete', resolve);
+    };
+    const schedule = () => {
+      if (settled || _animationPaused || timer !== null) return;
+      if (remaining <= 0) { finish(); return; }
+      startedAt = now();
+      timer = setTimeout(() => {
+        remaining = Math.max(0, remaining - (now() - startedAt));
+        timer = null;
+        finish();
+      }, remaining);
+    };
+    const waiter = {
+      pause() {
+        if (timer === null || settled) return;
+        clearTimeout(timer);
+        timer = null;
+        remaining = Math.max(0, remaining - (now() - startedAt));
+      },
+      resume: schedule,
+    };
+    _pendingDelays.add(waiter);
+    schedule();
   });
 }
 
-/** Simple seeded PRNG — deterministic scenery generation for testing. */
+export function lerp(a, b, t) { return a + (b - a) * t; }
+export function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+export function smoothstep(t) { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); }
+export function damp(current, target, lambda, dt) {
+  return current + (target - current) * (1 - Math.exp(-lambda * dt));
+}
+export function awaitGsap(anim) {
+  return new Promise((resolve) => {
+    if (anim.progress && anim.progress() >= 1) { resolve(); return; }
+    anim.eventCallback('onComplete', resolve);
+  });
+}
 export function mulberry32(seed) {
   let t = seed >>> 0;
   return function () {
@@ -57,13 +74,5 @@ export function mulberry32(seed) {
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-/** Choose a random item from an array. */
-export function pick(arr, rng = Math.random) {
-  return arr[Math.floor(rng() * arr.length)];
-}
-
-/** Random float in [min, max]. */
-export function rand(min, max, rng = Math.random) {
-  return min + rng() * (max - min);
-}
+export function pick(arr, rng = Math.random) { return arr[Math.floor(rng() * arr.length)]; }
+export function rand(min, max, rng = Math.random) { return min + rng() * (max - min); }

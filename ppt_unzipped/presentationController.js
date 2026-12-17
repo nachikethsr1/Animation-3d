@@ -18,7 +18,7 @@
  * No random behaviour — every transition is deterministic.
  */
 
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { delay } from './animationHelpers.js';
 
 // ── Scene / step flow ───────────────────────────────────────
@@ -26,12 +26,14 @@ import { delay } from './animationHelpers.js';
 // `nextScene` is where the scene goes after its last step completes
 // AND the presenter presses TAP one more time.
 
+// The opening mountain sequence remains a prelude, not a numbered chapter.
+const OPENING_FLOW = {
+  title: null,
+  steps: ['MOUNTAIN_DISAPPEAR'],
+};
+
+// Only the two approved completed scenes are part of the presentation flow.
 const SCENE_FLOW = {
-  opening: {
-    title: null,
-    steps: ['MOUNTAIN_DISAPPEAR'],
-    nextScene: null, // handled by EXPLORE button
-  },
   energyFlow: {
     title: 'ENERGY FLOW',
     steps: [
@@ -39,22 +41,23 @@ const SCENE_FLOW = {
       'SHOW_DEER',
       'SHOW_TIGER',
       'SHOW_DINOSAUR',
-      'ENERGY_TRANSFER',
-      'SHOW_COMPLETE_PYRAMID',
     ],
     nextScene: 'geography',
   },
   geography: {
     title: 'GEOGRAPHICAL REGIONS',
-    steps: ['SHOW_REGION_COMPARISON'],
-    nextScene: 'biomes',
-  },
-  biomes: {
-    title: 'BIOMES AND LIVING BEINGS',
-    steps: ['SHOW_NATURAL_INTERACTIONS', 'SHOW_HUMAN_ACTIVITIES'],
-    nextScene: null, // end of presentation
+    steps: [
+      'SHOW_INDIA_MAP',
+      'HIGHLIGHT_LADAKH',
+      'HIGHLIGHT_ODISHA',
+      'HIGHLIGHT_KERALA',
+      'SHOW_REGION_COMPARISON',
+    ],
+    nextScene: null,
   },
 };
+
+const SCENE_KEYS = Object.keys(SCENE_FLOW);
 
 export class PresentationController {
   constructor({ app, sceneManager, audioManager }) {
@@ -119,7 +122,7 @@ export class PresentationController {
   async explore() {
     if (this.busy) return;
     if (this.sceneKey !== 'opening') return;
-    if (this.stepIndex < SCENE_FLOW.opening.steps.length) return; // not ready
+    if (this.stepIndex < OPENING_FLOW.steps.length) return; // not ready
 
     this.busy = true;
 
@@ -146,12 +149,12 @@ export class PresentationController {
       this.app.setTapVisible(true);
       this.app.setTapEnabled(true);
       this.app.dom.btnTap.focus({ preventScroll: true });
-      this.app.announce('Energy Flow scene. Step one of six. Press Space or Right Arrow to continue.');
+      this.app.announce('Energy Flow scene. Step one of four. Press Space or Right Arrow to continue.');
     } catch (err) {
       console.error('[PresentationController] explore failed:', err);
       this._showError('Could not open Energy Flow. Select Explore to retry, or press R to restart.');
       this.sceneKey = 'opening';
-      this.stepIndex = SCENE_FLOW.opening.steps.length;
+      this.stepIndex = OPENING_FLOW.steps.length;
       this.app.hideExploreScreen();
       const exploreButton = this.app.dom.btnExplore;
       if (exploreButton) {
@@ -176,7 +179,7 @@ export class PresentationController {
     if (!this.started) return;
     if (this.ended) return;
 
-    const flow = SCENE_FLOW[this.sceneKey];
+    const flow = this.sceneKey === 'opening' ? OPENING_FLOW : SCENE_FLOW[this.sceneKey];
     if (!flow) return;
 
     const scene = this.sceneManager.getActiveScene();
@@ -232,12 +235,103 @@ export class PresentationController {
     }
   }
 
-  // ── Replay / reset ─────────────────────────────────────
+  // ── Previous / replay current scene ───────────────────
+
+  previous() {
+    if (this.busy || !this.started) return false;
+
+    const flow = this.sceneKey === 'opening' ? OPENING_FLOW : SCENE_FLOW[this.sceneKey];
+    if (!flow) return false;
+
+    if (this.stepIndex > 0) {
+      return this._rebuildSceneAt(this.sceneKey, this.stepIndex - 1, 'previous');
+    }
+
+    const sceneIndex = SCENE_KEYS.indexOf(this.sceneKey);
+    if (sceneIndex <= 0) {
+      this.app.announce('You are already at the beginning of the presentation.');
+      return false;
+    }
+
+    const previousKey = SCENE_KEYS[sceneIndex - 1];
+    return this._rebuildSceneAt(
+      previousKey,
+      SCENE_FLOW[previousKey].steps.length,
+      'previous'
+    );
+  }
 
   replay() {
-    // Full reload is the safest reset — clears every scene, timeline,
-    // audio node, and event listener in one go.
-    window.location.reload();
+    if (this.busy || !this.started || (this.sceneKey !== 'opening' && !SCENE_FLOW[this.sceneKey])) return false;
+    return this._rebuildSceneAt(this.sceneKey, 0, 'replay');
+  }
+
+  async _rebuildSceneAt(sceneKey, completedSteps, action) {
+    const flow = sceneKey === 'opening' ? OPENING_FLOW : SCENE_FLOW[sceneKey];
+    if (this.busy || !this.started || !flow) return false;
+
+    const targetStep = Math.max(0, Math.min(flow.steps.length, completedSteps));
+    this.busy = true;
+    this.app.setTapEnabled(false);
+
+    try {
+      await this._playSceneTransition();
+
+      this.sceneKey = sceneKey;
+      this.stepIndex = 0;
+      this.ended = false;
+      const ok = await this.sceneManager.switchTo(sceneKey);
+      if (!ok) throw new Error(`Could not rebuild scene "${sceneKey}"`);
+
+      const isOpening = sceneKey === 'opening';
+      if (isOpening) {
+        this.app.hideHUD();
+        this.app.setSceneTitle('');
+        this.app.hideExploreScreen();
+      } else {
+        this.app.hideExploreScreen();
+        this.app.showHUD();
+        this.app.setSceneTitle(flow.title);
+        this._updateProgress();
+      }
+
+      const scene = this.sceneManager.getActiveScene();
+      for (let index = 0; index < targetStep; index++) {
+        await scene.playStep(flow.steps[index]);
+        this.stepIndex = index + 1;
+        if (!isOpening) this._updateProgress();
+      }
+
+      await this._fadeFromFlash(isOpening ? 0.9 : 1.0);
+
+      if (isOpening && this.stepIndex >= flow.steps.length) {
+        this.app.showExploreScreen();
+        this.app.setTapVisible(false);
+        this.app.setTapEnabled(false);
+        this.app.dom.btnExplore.focus({ preventScroll: true });
+      } else {
+        this.app.hideExploreScreen();
+        this.app.setTapVisible(true);
+        this.app.setTapEnabled(true);
+        this.app.dom.btnTap.focus({ preventScroll: true });
+      }
+
+      const label = flow.title || 'Opening scene';
+      this.app.announce(action === 'replay'
+        ? `${label} replayed from the beginning.`
+        : `${label} restored to step ${this.stepIndex} of ${flow.steps.length}.`);
+      return true;
+    } catch (err) {
+      console.error(`[PresentationController] ${action} failed:`, err);
+      this._showError(`Could not ${action} this scene. Try again, or reload the presentation.`);
+      this.app.setFlashOpacity(0);
+      this.app.setTapVisible(false);
+      this.app.setTapEnabled(false);
+      this.ended = true;
+      return false;
+    } finally {
+      this.busy = false;
+    }
   }
 
   // ── Internal helpers ───────────────────────────────────
@@ -248,7 +342,7 @@ export class PresentationController {
   }
 
   _updateProgress() {
-    const flow = SCENE_FLOW[this.sceneKey];
+    const flow = this.sceneKey === 'opening' ? OPENING_FLOW : SCENE_FLOW[this.sceneKey];
     if (!flow || flow.steps.length === 0) return;
     const frac = this.stepIndex / flow.steps.length;
     this.app.setProgress(
@@ -267,7 +361,7 @@ export class PresentationController {
       // Presentation complete
       this.ended = true;
       this.app.setTapEnabled(false);
-      this.app.announce('Presentation complete. Press R to replay.');
+      this.app.announce('Presentation complete. Press R to replay this scene, or Left Arrow to go back.');
       return;
     }
 

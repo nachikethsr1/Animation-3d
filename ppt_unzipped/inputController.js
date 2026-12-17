@@ -2,7 +2,9 @@
  * THE LIVING PLANET — inputController.js
  * Keyboard + touch routing. Emits semantic events:
  *   'tap'        → Space / Right Arrow
- *   'replay'     → Left Arrow / R
+ *   'previous'   → Left Arrow
+ *   'replay'     → R
+ *   'pause'      → P
  *   'mute'       → M
  *   'fullscreen' → F
  *
@@ -58,7 +60,7 @@ export class InputController {
     const key = e.key;
     const control = t?.closest?.('button, a, select, [role="button"]');
     // Preserve native Space/Right Arrow activation/navigation on controls.
-    // TAP remains the single advance control; Left Arrow remains a global replay.
+    // TAP remains the single advance control; Left Arrow goes back one step.
     if (control && control.id !== 'btn-tap' &&
         [' ', 'Spacebar', 'ArrowRight'].includes(key)) return;
 
@@ -67,9 +69,11 @@ export class InputController {
       this._emit('tap');
     } else if (key === 'ArrowLeft') {
       e.preventDefault();
-      this._emit('replay');
+      this._emit('previous');
     } else if (key === 'r' || key === 'R') {
       this._emit('replay');
+    } else if (key === 'p' || key === 'P') {
+      this._emit('pause');
     } else if (key === 'm' || key === 'M') {
       this._emit('mute');
     } else if (key === 'f' || key === 'F') {

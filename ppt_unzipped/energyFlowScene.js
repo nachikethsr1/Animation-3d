@@ -2,21 +2,18 @@
  * THE LIVING PLANET — energyFlowScene.js
  * Scene 1: ENERGY FLOW
  *
- * Warm off-white backdrop. A large 3D four-tier ecological pyramid:
- *   Tier 1 (bottom) — plants
- *   Tier 2          — deer enters (TAP 2)
- *   Tier 3          — tiger enters (TAP 3)
- *   Tier 4 (top)    — T-Rex enters dramatically (TAP 4)
- *   TAP 5           — continuous energy-transfer animation with 1000/500/100/50
- *   TAP 6           — full illumination + connecting arrows
+ * The recovered Gemini grassland frames the original four-tier energy pyramid:
+ *   1. Producers capture sunlight; the original plants remain visible.
+ *   2. The original deer model approaches and grazes on a ground-level patch.
+ *   3. The original tiger approaches, jumps to contact, and the deer falls.
+ *   4. The original T-Rex arrives atop the pyramid and continuously roars.
  *
- * Non-graphic predation is implied by occlusion (foliage / framing) — no
- * blood, no injury. Science note text is displayed unobtrusively as a small
- * HTML overlay when the dinosaur is revealed.
+ * Predation remains non-graphic, and a note distinguishes the prehistoric
+ * illustrative T-Rex from modern tigers and deer.
  */
 
 import * as THREE from 'three';
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { createDeer } from './deerModel.js';
 import { createTiger } from './tigerModel.js';
 import { createDinosaur } from './dinosaurModel.js';
@@ -26,6 +23,8 @@ import { getLabelTexture } from './labelFactory.js';
 import { delay, damp } from './animationHelpers.js';
 import { disposeObject } from './disposeUtils.js';
 import { createContactShadow } from './contactShadow.js';
+import { createPrehistoricTerrain } from './prehistoricTerrain.js';
+import { PYRAMID_SPECS, buildEnergyPyramid, buildProducersLevel } from './energyPyramidGeometry.js';
 
 // ── Colour palette ────────────────────────────────────────────
 const BG_COLOR       = 0xefeae0;      // warm off-white
@@ -35,22 +34,24 @@ const TITLE_COLOR    = '#2a241a';
 
 // ── Pyramid constants ─────────────────────────────────────────
 const PYRAMID = {
-  tiers: [
-    { size: 22, height: 1.5, y: 0.0,  label: 'PRODUCERS' },
-    { size: 15, height: 1.5, y: 1.5,  label: 'PRIMARY CONSUMERS' },
-    { size: 10, height: 1.5, y: 3.0,  label: 'SECONDARY CONSUMERS' },
-    { size: 6,  height: 1.5, y: 4.5,  label: 'TERTIARY CONSUMERS' },
-  ],
+  tiers: PYRAMID_SPECS.map((spec, index) => ({
+    size: spec.width,
+    width: spec.width,
+    depth: spec.depth,
+    height: spec.height,
+    y: PYRAMID_SPECS.slice(0, index).reduce((sum, tier) => sum + tier.height, 0),
+    label: spec.label,
+  })),
 };
 
 // ── Camera waypoints ──────────────────────────────────────────
 const CAM = {
-  overview:    { pos: new THREE.Vector3(0, 14, 28),  look: new THREE.Vector3(0, 3, 0) },
-  plants:      { pos: new THREE.Vector3(0, 6, 14),   look: new THREE.Vector3(0, 2, 0) },
-  deer:        { pos: new THREE.Vector3(0, 8, 16),   look: new THREE.Vector3(0, 4, 0) },
-  tiger:       { pos: new THREE.Vector3(4, 10, 14),  look: new THREE.Vector3(0, 5.2, 0) },
-  dinosaur:    { pos: new THREE.Vector3(-4, 15, 22), look: new THREE.Vector3(0, 6.5, 0) },
-  complete:    { pos: new THREE.Vector3(0, 14, 28),  look: new THREE.Vector3(0, 3, 0) },
+  overview:    { pos: new THREE.Vector3(0, 16, 37),  look: new THREE.Vector3(0, 3, -7) },
+  plants:      { pos: new THREE.Vector3(0, 14, 35),   look: new THREE.Vector3(-2.5, 3.0, -7) },
+  deer:        { pos: new THREE.Vector3(0, 8, 19),    look: new THREE.Vector3(-3.7, 1.0, 6.2) },
+  tiger:       { pos: new THREE.Vector3(0, 7, 17),    look: new THREE.Vector3(-3.7, 1.0, 5.7) },
+  dinosaur:    { pos: new THREE.Vector3(0, 12, 8),    look: new THREE.Vector3(0, 6.2, -17.5) },
+  complete:    { pos: new THREE.Vector3(0, 16, 37),   look: new THREE.Vector3(0, 3, -7) },
 };
 
 // ──────────────────────────────────────────────────────────────
@@ -65,11 +66,16 @@ export class EnergyFlowScene {
 
     this.anim = new AnimationDirector();
 
+    this.terrain = null;
     this.pyramidGroup = null;
     this.plants = [];
+    this.feedingVegetation = null;
     this.deer = null;
+    this.deerMotionRoot = null;
+    this.deerContactShadow = null;
     this.tiger = null;
     this.dinosaur = null;
+    this._attackPhase = 'idle';
     this.sunlightRays = null;
     this.arrows = [];
     this.lights = [];
@@ -94,9 +100,12 @@ export class EnergyFlowScene {
     const scene = this.renderer.scene;
     const camera = this.renderer.camera;
 
-    // Warm off-white backdrop
-    scene.background = new THREE.Color(BG_COLOR);
-    scene.fog = new THREE.Fog(BG_COLOR, 40, 90);
+    // Use the recovered Gemini grassland as Scene 1's main environment.
+    // The existing energy-scene lights are retained over the source terrain.
+    this.terrain = createPrehistoricTerrain({ qualityScale: getQuality().foliageScale });
+    scene.add(this.terrain.group);
+    scene.background = new THREE.Color(this.terrain.config.fogColor);
+    scene.fog = new THREE.FogExp2(this.terrain.config.fogColor, this.terrain.config.fogDensity);
 
     // ── Lights ────────────────────────────────────────
     const sun = new THREE.DirectionalLight(0xfff4dd, 1.25);
@@ -156,53 +165,24 @@ export class EnergyFlowScene {
   // ── Pyramid geometry ──────────────────────────────────
 
   _buildPyramid() {
-    this.pyramidGroup = new THREE.Group();
-    this.renderer.scene.add(this.pyramidGroup);
+    const built = buildEnergyPyramid(this.renderer.scene);
+    this.pyramidGroup = built.pyramidGroup;
+    this.pyramidGroup.position.set(0, this.terrain.getTerrainHeight(0, -18), -18);
+    this.pyramidGroup.updateMatrixWorld(true);
+    this._pyramidLevels = built.levelMeshes;
+    this._levelTopHeights = built.levelTopHeights;
+    this._pedestals = Object.fromEntries(PYRAMID.tiers.map((tier, index) => [`tier${index}`, tier]));
 
-    PYRAMID.tiers.forEach((tier, i) => {
-      // Top surface (grass-coloured)
-      const topGeo = new THREE.PlaneGeometry(tier.size, tier.size);
-      topGeo.rotateX(-Math.PI / 2);
-      topGeo.translate(0, tier.y + tier.height, 0);
-      const topMat = new THREE.MeshStandardMaterial({
-        color: TIER_TOPS[i],
-        roughness: 0.95,
-        metalness: 0,
-        flatShading: false,
-      });
-      const top = new THREE.Mesh(topGeo, topMat);
-      top.receiveShadow = true;
-      this.pyramidGroup.add(top);
-
-      // Sides (four faces of a box — but only visible faces, i.e. inward)
-      // Easiest: full box, y-positioned so top is at y + height
-      const sideGeo = new THREE.BoxGeometry(tier.size, tier.height, tier.size);
-      sideGeo.translate(0, tier.y + tier.height / 2, 0);
-      const sideMat = new THREE.MeshPhysicalMaterial({
-        color: TIER_SIDES[i],
-        roughness: 0.7,
-        metalness: 0,
-        clearcoat: 0.12,
-        clearcoatRoughness: 0.6,
-        flatShading: false,
-      });
-      const box = new THREE.Mesh(sideGeo, sideMat);
-      box.castShadow = true;
-      box.receiveShadow = true;
-      this.pyramidGroup.add(box);
-
-      // Tier label — canvas-textured plane on the +Z face
-      const labelTex = this._makeLabelTexture(tier.label);
-      const labelMat = new THREE.MeshBasicMaterial({
-        map: labelTex,
-        transparent: true,
-      });
-      const labelGeo = new THREE.PlaneGeometry(Math.min(tier.size * 0.6, 4.5), 0.6);
-      const label = new THREE.Mesh(labelGeo, labelMat);
-      label.position.set(0, tier.y + tier.height * 0.55, tier.size / 2 + 0.02);
-      this.pyramidGroup.add(label);
-
-      this._pedestals[`tier${i}`] = tier;
+    // Keep the existing application label language on the original Gemini tiers.
+    built.levelMeshes.forEach(({ tierGroup }, index) => {
+      const tier = PYRAMID.tiers[index];
+      const texture = this._makeLabelTexture(tier.label);
+      const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.min(tier.size * 0.62, 4.5), 0.58),
+        new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false })
+      );
+      label.position.set(0, tier.height * 0.54, tier.depth / 2 + 0.035);
+      tierGroup.add(label);
     });
   }
 
@@ -217,111 +197,43 @@ export class EnergyFlowScene {
   // ── Plants on the bottom tier ─────────────────────────
 
   _buildPlants() {
-    // Small shrubs / leafy plants / flowers placed on tier 1 top surface
-    // Position centre of tier 1: y = 1.5, x/z within ±9 (leaving edge margin)
-    const rng = (() => {
-      let s = 42;
-      return () => {
-        s = (s * 16807) % 2147483647;
-        return (s - 1) / 2147483646;
-      };
-    })();
+    const topY = this._levelTopHeights[0];
+    const sourceProducers = buildProducersLevel(
+      topY,
+      PYRAMID_SPECS[0].width,
+      PYRAMID_SPECS[0].depth
+    );
+    this.producerGroup = sourceProducers.group;
+    this.pyramidGroup.add(this.producerGroup);
+    this.plants = sourceProducers.swayPivots.map(({ pivot, phase, amp }) => ({
+      group: pivot,
+      phase,
+      amp,
+    }));
 
-    const plantPositions = [
-      { x: -3.5, z: 1.5 },
-      { x: -1.5, z: 2.2 },
-      { x: 1.0,  z: 1.2 },
-      { x: 3.2,  z: 2.8 },
-      { x: -2.5, z: -2.0 },
-      { x: 2.0,  z: -1.5 },
-      { x: 0.5,  z: -3.2 },
-      { x: -4.5, z: -1.0 },
-      { x: 4.0,  z: -0.5 },
-      { x: -1.0, z: 4.0 },
-      { x: 2.2,  z: 4.2 },
-      { x: -3.0, z: 4.3 },
+    // Reuse a few of the original pyramid producer models as a ground-level
+    // feeding patch so the deer can visibly approach and graze in the terrain.
+    this.feedingVegetation = new THREE.Group();
+    this.feedingVegetation.name = 'OriginalPyramidProducerFeedingPatch';
+    const patchX = -4.5;
+    const patchZ = 8.0;
+    this.feedingVegetation.position.set(patchX, this.terrain.getTerrainHeight(patchX, patchZ), patchZ);
+    this.renderer.scene.add(this.feedingVegetation);
+    const patchLayout = [
+      [-1.0, -0.45], [0.0, -0.5], [1.0, -0.45],
+      [-0.7, 0.35], [0.35, 0.35], [1.15, 0.4],
+      [-0.9, 1.05], [0.1, 1.1], [1.0, 1.0],
     ];
-
-    const baseY = 1.5; // tier 1 top surface
-
-    for (const p of plantPositions) {
-      const plant = this._buildPlantVariant(rng);
-      plant.group.position.set(p.x, baseY, p.z);
-      plant.group.scale.setScalar(1.0 + rng() * 0.4);
-      plant.group.rotation.y = rng() * Math.PI * 2;
-      this.pyramidGroup.add(plant.group);
-      this.plants.push(plant);
-    }
+    const patchSourceIndices = [0, 4, 8, 12, 16, 20, 24, 28, 32];
+    patchSourceIndices.forEach((sourceIndex, index) => {
+      const plant = sourceProducers.swayPivots[sourceIndex]?.pivot;
+      if (!plant) return;
+      this.producerGroup.remove(plant);
+      plant.position.set(patchLayout[index][0], 0, patchLayout[index][1]);
+      this.feedingVegetation.add(plant);
+    });
   }
 
-  _buildPlantVariant(rng) {
-    // Use the shared instanced-plant style geometry builder (leafy bush + stem)
-    // Two variants: leafy cluster, or stem + flower
-
-    const group = new THREE.Group();
-
-    if (rng() > 0.4) {
-      // Leafy cluster
-      const geo = new THREE.IcosahedronGeometry(0.55, 0);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        pos.setX(i, pos.getX(i) * (0.8 + rng() * 0.4));
-        pos.setY(i, pos.getY(i) * (0.6 + rng() * 0.3));
-        pos.setZ(i, pos.getZ(i) * (0.8 + rng() * 0.4));
-      }
-      geo.computeVertexNormals();
-      geo.translate(0, 0.55, 0);
-      const c = new THREE.Color().setHSL(0.28 + rng() * 0.05, 0.55, 0.30 + rng() * 0.08);
-      const colors = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) {
-        colors[i * 3] = c.r;
-        colors[i * 3 + 1] = c.g;
-        colors[i * 3 + 2] = c.b;
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      const mat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        flatShading: true,
-        roughness: 0.85,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    } else {
-      // Stem + flower
-      const stem = new THREE.CylinderGeometry(0.04, 0.05, 1.1, 5);
-      stem.translate(0, 0.55, 0);
-      const stemMat = new THREE.MeshStandardMaterial({ color: 0x3a6a2a, roughness: 0.9 });
-      const stemMesh = new THREE.Mesh(stem, stemMat);
-      stemMesh.castShadow = true;
-      group.add(stemMesh);
-
-      // Petals
-      const petalColor = new THREE.Color().setHSL(rng() * 0.15 + 0.05, 0.7, 0.65);
-      const petalCount = 5;
-      for (let i = 0; i < petalCount; i++) {
-        const angle = (i / petalCount) * Math.PI * 2;
-        const petal = new THREE.CircleGeometry(0.16, 5);
-        petal.rotateX(-Math.PI / 2 + 0.4);
-        petal.translate(Math.cos(angle) * 0.14, 1.12, Math.sin(angle) * 0.14);
-        const petalMat = new THREE.MeshStandardMaterial({
-          color: petalColor.getHex(),
-          roughness: 0.7,
-          side: THREE.DoubleSide,
-        });
-        const petalMesh = new THREE.Mesh(petal, petalMat);
-        group.add(petalMesh);
-      }
-
-      const center = new THREE.SphereGeometry(0.07, 6, 4);
-      center.translate(0, 1.15, 0);
-      const centerMat = new THREE.MeshStandardMaterial({ color: 0xffd54a, roughness: 0.6 });
-      group.add(new THREE.Mesh(center, centerMat));
-    }
-
-    return { group, x: 0, z: 0 };
-  }
 
   // ── TAP steps ─────────────────────────────────────────
 
@@ -331,8 +243,6 @@ export class EnergyFlowScene {
       case 'SHOW_DEER':      return this._showDeer();
       case 'SHOW_TIGER':     return this._showTiger();
       case 'SHOW_DINOSAUR':  return this._showDinosaur();
-      case 'ENERGY_TRANSFER':return this._energyTransfer();
-      case 'SHOW_COMPLETE_PYRAMID': return this._completePyramid();
     }
   }
 
@@ -341,9 +251,11 @@ export class EnergyFlowScene {
   async _zoomToPlants() {
     this._moveCamera(CAM.plants, 2.0);
 
-    // Sunlight rays — a translucent cone from above the tier 1 area
+    // Sunlight rays — a translucent cone directed onto the ground-level
+    // producer patch and the visible plants on the original pyramid.
     this.sunlightRays = this._buildSunlightRays();
-    this.pyramidGroup.add(this.sunlightRays.group);
+    this.sunlightRays.group.position.copy(this.feedingVegetation.position);
+    this.renderer.scene.add(this.sunlightRays.group);
 
     gsap.fromTo(
       this.sunlightRays.material,
@@ -372,7 +284,7 @@ export class EnergyFlowScene {
   _buildSunlightRays() {
     // A cone of light from high above, translucent, warm yellow
     const geo = new THREE.ConeGeometry(8, 22, 16, 1, true);
-    geo.translate(0, 12, 0);
+    geo.translate(0, 11, 0);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xfff2b0,
       transparent: true,
@@ -382,7 +294,7 @@ export class EnergyFlowScene {
       blending: THREE.AdditiveBlending,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, 1.5, 0);
+    mesh.position.set(0, 0.3, 0);
 
     const group = new THREE.Group();
     group.add(mesh);
@@ -393,137 +305,154 @@ export class EnergyFlowScene {
 
   async _showDeer() {
     this._moveCamera(CAM.deer, 1.5);
-
     this.deer = createDeer();
-    // Start off to the left of tier 2 (top surface at y=3.0, x=±4.5, z=±4.5)
-    const startX = -5.5;
-    const targetX = -1.5;
-    const tier2TopY = 3.0;
+    this.deer.setWalkInPlace(true);
 
-    this.deer.group.position.set(startX, tier2TopY, 1.5);
-    this.deer.group.rotation.y = Math.PI / 2; // face +X (toward target)
-    this.pyramidGroup.add(this.deer.group);
-    this.deer.group.add(createContactShadow(1.1));
+    const start = { x: -1.7, z: 4.5 };
+    const target = { x: -4.5, z: 6.6 };
+    const startGround = this.terrain.getTerrainHeight(start.x, start.z);
+    const targetGround = this.terrain.getTerrainHeight(target.x, target.z);
+    const pivotHeight = 0.85;
+    this.deerMotionRoot = new THREE.Group();
+    this.deerMotionRoot.name = 'DeerTerrainMotionRoot';
+    this.deerMotionRoot.position.set(start.x, startGround + pivotHeight, start.z);
+    this.deerMotionRoot.add(this.deer.group);
+    this.deer.group.position.y = -pivotHeight;
+    this.deer.group.rotation.y = Math.atan2(target.x - start.x, target.z - start.z);
+    this.renderer.scene.add(this.deerMotionRoot);
 
-    // Walk in
-    this.deer.setWalk(1.0);
+    this.deerContactShadow = createContactShadow(1.1);
+    this.deerContactShadow.position.set(start.x, startGround + 0.015, start.z);
+    this.renderer.scene.add(this.deerContactShadow);
+
+    this._attackPhase = 'deer-approaching-plants';
+    this.deer.setWalk(1);
     this.audioManager.play('transition');
-
     await new Promise((resolve) => {
-      gsap.to(this.deer.group.position, {
-        x: targetX,
-        duration: 2.5,
-        ease: 'power2.inOut',
-        onComplete: resolve,
-      });
-    });
-
-    this.deer.setWalk(0);
-
-    // Turn to face the plants below (face +Z toward tier 1 → down the front)
-    // Actually — the deer is on tier 2, above the plants. It should face
-    // toward the plants on tier 1. Tier 1 top is at y=1.5, deer is at y=3.0.
-    // The deer bends down and the neck/head rotate down to "reach" the plants.
-    // We keep the deer in place and rely on the graze animation to lower its head.
-
-    // Small stride adjustment — face forward (plants are below in +Z)
-    gsap.to(this.deer.group.rotation, {
-      y: 0, // face +Z (front of the pyramid)
-      duration: 0.6,
-      ease: 'power2.inOut',
-    });
-
-    await delay(600);
-
-    // Graze
-    this.deer.setGrazing(true);
-
-    // Footstep ambience
-    this.audioManager.play('step');
-
-    await delay(1500);
-  }
-
-  // ── Step 3: tiger enters (non-graphic predation) ──────
-
-  async _showTiger() {
-    // Camera frames tiger + deer together
-    this._moveCamera(CAM.tiger, 1.5);
-
-    this.tiger = createTiger();
-    const tier3TopY = 4.5;
-    this.tiger.group.position.set(6.5, tier3TopY, -1.0);
-    this.tiger.group.userData.baseY = tier3TopY;
-    this.tiger.group.rotation.y = -Math.PI / 2; // face -X (toward deer level)
-    this.pyramidGroup.add(this.tiger.group);
-
-    this.tiger.setWalk(1.0);
-    this.audioManager.play('transition');
-
-    await new Promise((resolve) => {
-      gsap.to(this.tiger.group.position, {
-        x: 1.5,
-        z: 1.0,
+      gsap.to(this.deerMotionRoot.position, {
+        x: target.x,
+        y: targetGround + pivotHeight,
+        z: target.z,
         duration: 2.8,
         ease: 'power2.inOut',
         onComplete: resolve,
       });
     });
 
-    this.tiger.setWalk(0);
-    const tigerShadow = createContactShadow(1.25);
-    tigerShadow.position.set(1.5, tier3TopY + 0.015, 1.0);
-    this.pyramidGroup.add(tigerShadow);
-
-    // Crouch + face the deer (which is on the tier below — this is a
-    // stylised pyramid, not a real food chain geometry; we imply the
-    // approach by camera framing and the tiger leaning over the tier)
-    await delay(400);
-    this.tiger.setCrouch(true);
-    this.tiger.group.rotation.y = Math.PI; // face -Z
-
-    // Low synthesized growl as the tiger crouches
-    this.audioManager.play('growl');
-
-    await delay(800);
-
-    // Non-graphic predation: use a foliage screen
-    const screen = this._buildFoliageScreen();
-    this.pyramidGroup.add(screen.group);
+    this.deer.setWalk(0);
     await new Promise((resolve) => {
-      gsap.to(screen.material, {
-        opacity: 0.9,
-        duration: 0.6,
-        ease: 'power2.out',
+      gsap.to(this.deer.group.rotation, {
+        y: 0,
+        duration: 0.55,
+        ease: 'power2.inOut',
+        onComplete: resolve,
+      });
+    });
+    this.deer.setGrazing(true);
+    this._attackPhase = 'deer-eating-plants';
+    this.audioManager.play('step');
+    await delay(1700);
+  }
+
+  // ── Step 3: tiger enters (non-graphic predation) ──────
+
+  async _showTiger() {
+    this._moveCamera(CAM.tiger, 1.5);
+    if (!this.deer || !this.deerMotionRoot) return;
+
+    this.tiger = createTiger();
+    this.tiger.group.scale.setScalar(0.68);
+    this.tiger.group.rotation.y = 0; // Gemini model faces along +Z, toward the deer.
+    this.tiger.setWalkInPlace(true);
+    const deerX = this.deerMotionRoot.position.x;
+    const deerZ = this.deerMotionRoot.position.z;
+    const start = { x: deerX + 5.0, z: deerZ - 6.0 };
+    const approach = { x: deerX, z: deerZ - 2.7 };
+    const localBounds = new THREE.Box3().setFromObject(this.tiger.group);
+    const startGround = this.terrain.getTerrainHeight(start.x, start.z);
+    const approachGround = this.terrain.getTerrainHeight(approach.x, approach.z);
+    this.tiger.group.position.set(start.x, startGround - localBounds.min.y, start.z);
+    this.renderer.scene.add(this.tiger.group);
+
+    this._attackPhase = 'tiger-approaching';
+    this.tiger.setWalk(1);
+    this.audioManager.play('transition');
+    await new Promise((resolve) => {
+      gsap.to(this.tiger.group.position, {
+        x: approach.x,
+        y: approachGround - localBounds.min.y,
+        z: approach.z,
+        duration: 2.7,
+        ease: 'power2.inOut',
         onComplete: resolve,
       });
     });
 
-    // During occlusion, hide the deer (its "outcome" is implied)
-    this.deer.setGrazing(false);
-    this.deer.group.visible = false;
+    this.tiger.setWalk(0);
+    this.tiger.group.rotation.y = 0;
+    this.tiger.playJump();
+    this._attackPhase = 'tiger-jumping-at-deer';
+    this.audioManager.play('growl');
 
-    await delay(800);
+    // The source tiger animator's jump lasts 0.8s. Keep the deer upright until
+    // that motion completes and its bounds physically intersect the deer.
+    await delay(0.84);
+    this.tiger.setCrouch(false); // Freeze the source jump at its landing pose/position.
+    this.tiger.group.updateWorldMatrix(true, true);
+    this.deerMotionRoot.updateWorldMatrix(true, true);
+    const tigerBox = new THREE.Box3().setFromObject(this.tiger.group);
+    const deerBox = new THREE.Box3().setFromObject(this.deer.group);
+    this._attackContact = tigerBox.intersectsBox(deerBox);
+    if (!this._attackContact) {
+      // Finish only the final small contact distance after the actual jump has
+      // carried the tiger most of the way; never hide or pre-drop the deer.
+      const targetCenterZ = deerBox.min.z - (tigerBox.max.z - this.tiger.group.position.z) + 0.08;
+      await new Promise((resolve) => gsap.to(this.tiger.group.position, {
+        z: targetCenterZ,
+        duration: 0.22,
+        ease: 'power1.out',
+        onComplete: resolve,
+      }));
+      this.tiger.group.updateWorldMatrix(true, true);
+      this._attackContact = new THREE.Box3().setFromObject(this.tiger.group)
+        .intersectsBox(new THREE.Box3().setFromObject(this.deer.group));
+    }
 
-    // Remove the foliage screen
-    await new Promise((resolve) => {
-      gsap.to(screen.material, {
-        opacity: 0,
-        duration: 0.6,
-        ease: 'power2.in',
-        onComplete: () => {
-          this.pyramidGroup.remove(screen.group);
-          resolve();
-        },
-      });
-    });
-
-    this.tiger.setCrouch(false);
-    await delay(400);
+    this._attackPhase = this._attackContact ? 'tiger-contact' : 'tiger-landed-near-deer';
+    await this._fallDeer();
+    this._attackPhase = 'tiger-beside-fallen-deer';
+    this.audioManager.play('step');
+    await delay(900);
   }
 
-  _buildFoliageScreen() {
-    // A soft cluster of leaves that briefly occludes the deer/tiger area
+  async _fallDeer() {
+    if (!this.deer || !this.deerMotionRoot) return;
+    this._attackPhase = 'deer-falling-after-contact';
+    this.deer.setGrazing(false);
+    this.deer.setWalk(0);
+    const groundY = this.terrain.getTerrainHeight(
+      this.deerMotionRoot.position.x,
+      this.deerMotionRoot.position.z
+    );
+    await new Promise((resolve) => {
+      gsap.timeline({
+        onComplete: () => {
+          this.deerMotionRoot.updateWorldMatrix(true, true);
+          const fallenBounds = new THREE.Box3().setFromObject(this.deer.group);
+          this.deerMotionRoot.position.y += groundY - fallenBounds.min.y;
+          this.deerMotionRoot.updateWorldMatrix(true, true);
+          this.deer.state.fallen = true;
+          resolve();
+        },
+      })
+        .to(this.deerMotionRoot.rotation, { z: 1.22, x: -0.16, duration: 0.78, ease: 'power2.in' }, 0)
+        .to(this.deerMotionRoot.position, { y: groundY + 0.72, duration: 0.78, ease: 'power2.in' }, 0);
+    });
+    this._attackPhase = 'deer-fallen';
+  }
+
+  _buildFoliageScreen(position = new THREE.Vector3(0, 3.5, 0.5)) {
+    // A soft leaf cluster briefly occludes the deer without graphic detail.
     const group = new THREE.Group();
     const geo = new THREE.IcosahedronGeometry(1.8, 1);
     const mat = new THREE.MeshBasicMaterial({
@@ -533,7 +462,7 @@ export class EnergyFlowScene {
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, 3.5, 0.5);
+    mesh.position.copy(position);
     group.add(mesh);
     return { group, mesh, material: mat };
   }
@@ -542,47 +471,48 @@ export class EnergyFlowScene {
 
   async _showDinosaur() {
     this._moveCamera(CAM.dinosaur, 1.2);
+    this.dinosaur = createDinosaur(this.renderer.scene);
+    const tier4TopY = this.pyramidGroup.position.y + this._levelTopHeights[3];
+    const pyramidZ = this.pyramidGroup.position.z;
+    this.dinosaur.group.rotation.y = Math.PI * 0.25;
+    this.dinosaur.group.scale.setScalar(0.92);
+    const dinosaurBounds = new THREE.Box3().setFromObject(this.dinosaur.group);
+    const dinosaurBaseY = tier4TopY - dinosaurBounds.min.y;
+    const targetZ = pyramidZ + 0.2;
+    this.dinosaur.group.position.set(5.8, dinosaurBaseY, targetZ);
+    this.dinosaur.group.userData.baseY = dinosaurBaseY;
+    this.renderer.scene.add(this.dinosaur.group);
 
-    this.dinosaur = createDinosaur();
-    const tier4TopY = 6.0;
-    this.dinosaur.group.position.set(-2.5, tier4TopY, 0.5);
-    this.dinosaur.group.userData.baseY = tier4TopY;
-    this.dinosaur.group.rotation.y = Math.PI * 0.25; // angled toward camera-ish
-    this.dinosaur.group.scale.setScalar(0.42); // scaled to fit the top tier
-    this.pyramidGroup.add(this.dinosaur.group);
-
-    // Dramatic camera shake
     this._shakeCamera(0.35, 0.8);
-
-    // Deep cinematic sound
     this.audioManager.play('flashImpact');
-
-    // Enters with a slow walk
-    this.dinosaur.setWalk(1.0);
+    this.dinosaur.setWalk(1);
     await new Promise((resolve) => {
       gsap.to(this.dinosaur.group.position, {
         x: 0,
-        z: 0.8,
-        duration: 1.6,
+        duration: 2.1,
         ease: 'power2.out',
         onComplete: resolve,
       });
     });
     this.dinosaur.setWalk(0);
+    await delay(900);
+    this.dinosaur.group.updateWorldMatrix(true, true);
+    const settledDinosaurBounds = new THREE.Box3().setFromObject(this.dinosaur.group);
+    this.dinosaur.group.position.y += tier4TopY - settledDinosaurBounds.min.y + 0.012;
     const dinoShadow = createContactShadow(2.1);
-    dinoShadow.position.set(0, tier4TopY + 0.015, 0.8);
-    this.pyramidGroup.add(dinoShadow);
+    dinoShadow.position.set(0, tier4TopY + 0.015, targetZ);
+    this.renderer.scene.add(dinoShadow);
+    this._dinosaurShadow = dinoShadow;
 
-    // Bigger camera shake, roar
-    await delay(300);
+    // Keep replaying the original Gemini jaw/head roar cycle until the scene
+    // exits (the next TAP advances to Geographical Regions).
+    await delay(250);
     this._shakeCamera(0.7, 1.8);
     this.audioManager.play('roar');
-    await this.dinosaur.roar();
-
-    // Science note (unobtrusive HTML overlay)
+    this.dinosaur.setRoarLoop(true);
+    this._attackPhase = 'trex-repeating-roar';
     this._addScienceNote();
-
-    await delay(500);
+    await delay(1200);
   }
 
   // ── Step 5: energy transfer animation ─────────────────
@@ -867,9 +797,18 @@ export class EnergyFlowScene {
     }
     camera.lookAt(this._cameraLook);
 
+    this.terrain?.update(dt);
     this.deer?.update(dt);
     this.tiger?.update(dt);
     this.dinosaur?.update(dt);
+    if (this.sunlightRays) this.sunlightRays.group.rotation.z = Math.sin(this._elapsed * 0.7) * 0.012;
+    if (this.deerMotionRoot && this.deerContactShadow && !this.deer.state?.fallen) {
+      this.deerContactShadow.position.set(
+        this.deerMotionRoot.position.x,
+        this.terrain.getTerrainHeight(this.deerMotionRoot.position.x, this.deerMotionRoot.position.z) + 0.015,
+        this.deerMotionRoot.position.z
+      );
+    }
 
     // Energy labels — projected, clamped to viewport
     const margin = 28;
@@ -902,6 +841,19 @@ export class EnergyFlowScene {
       this._scienceNoteEl = null;
     }
 
+    if (this.sunlightRays) {
+      this.renderer.scene.remove(this.sunlightRays.group);
+      disposeObject(this.sunlightRays.group);
+      this.sunlightRays = null;
+    }
+    if (this.feedingVegetation) {
+      this.renderer.scene.remove(this.feedingVegetation);
+      disposeObject(this.feedingVegetation);
+      this.feedingVegetation = null;
+    }
+    this.terrain?.dispose();
+    this.terrain = null;
+
     // Remove pyramid + lights
     if (this.pyramidGroup) {
       this.renderer.scene.remove(this.pyramidGroup);
@@ -918,12 +870,32 @@ export class EnergyFlowScene {
     this.renderer.scene.fog = null;
     this.renderer.scene.background = null;
 
+    if (this.deerMotionRoot) {
+      this.renderer.scene.remove(this.deerMotionRoot);
+      this.deerMotionRoot = null;
+    }
+    if (this.deerContactShadow) {
+      this.renderer.scene.remove(this.deerContactShadow);
+      disposeObject(this.deerContactShadow);
+      this.deerContactShadow = null;
+    }
+    if (this.tiger) this.renderer.scene.remove(this.tiger.group);
+    if (this.dinosaur) {
+      this.dinosaur.setRoarLoop(false);
+      this.renderer.scene.remove(this.dinosaur.group);
+    }
+    if (this._dinosaurShadow) {
+      this.renderer.scene.remove(this._dinosaurShadow);
+      disposeObject(this._dinosaurShadow);
+      this._dinosaurShadow = null;
+    }
     this.deer?.dispose();
     this.tiger?.dispose();
     this.dinosaur?.dispose();
     this.deer = null;
     this.tiger = null;
     this.dinosaur = null;
+    this._attackPhase = 'idle';
 
     this.plants = [];
     this.arrows = [];

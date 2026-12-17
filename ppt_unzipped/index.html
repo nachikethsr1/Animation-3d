@@ -52,10 +52,12 @@
 
   <!-- ───────────── HUD : CONTROLS (top-right) ───────────── -->
   <div id="hud-controls" class="hud hidden">
+  <button id="btn-previous" class="icon-btn" type="button" title="Previous step or scene (Left Arrow)" aria-label="Go to previous step or scene" aria-keyshortcuts="ArrowLeft" aria-describedby="keyboard-shortcuts">←</button>
   <button id="btn-mute" class="icon-btn" type="button" title="Mute (M)" aria-label="Toggle mute (M)" aria-keyshortcuts="M" aria-pressed="false">
     <span id="icon-mute" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg></span>
   </button>
-  <button id="btn-replay" class="icon-btn" type="button" title="Replay (R)" aria-label="Replay presentation (R)" aria-keyshortcuts="R ArrowLeft" aria-describedby="keyboard-shortcuts">
+  <button id="btn-pause" class="icon-btn" type="button" title="Pause or resume (P)" aria-label="Pause presentation (P)" aria-keyshortcuts="P" aria-pressed="false" aria-describedby="keyboard-shortcuts">Ⅱ</button>
+  <button id="btn-replay" class="icon-btn" type="button" title="Replay scene (R)" aria-label="Replay current scene (R)" aria-keyshortcuts="R" aria-describedby="keyboard-shortcuts">
     <span aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></span>
   </button>
   <button id="btn-fullscreen" class="icon-btn" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen (F)" aria-keyshortcuts="F">
@@ -87,12 +89,12 @@
   </button>
 
   <!-- Accessible keyboard instructions and live status regions -->
-  <p id="keyboard-shortcuts" class="sr-only">Keyboard shortcuts: Space or Right Arrow advances when TAP is active; Left Arrow or R replays; M toggles mute; F toggles fullscreen. Use Tab and Enter or Space to activate START, EXPLORE, TAP, and controls.</p>
+  <p id="keyboard-shortcuts" class="sr-only">Keyboard shortcuts: Space or Right Arrow advances when TAP is active; Left Arrow goes back one step or scene; P pauses or resumes; R replays the current scene; M toggles mute; F toggles fullscreen. Use Tab and Enter or Space to activate START, EXPLORE, TAP, and controls.</p>
   <div id="screen-reader-announcements" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
 
   <!-- ───────────── IDLE KEYBOARD HINT (desktop only, auto-hides) ───────────── -->
-  <div id="kbd-hint" aria-hidden="true">Space / → advance &nbsp;·&nbsp; ← / R replay &nbsp;·&nbsp; M mute &nbsp;·&nbsp; F fullscreen</div>
+  <div id="kbd-hint" aria-hidden="true">Space / → next &nbsp;·&nbsp; ← previous &nbsp;·&nbsp; P pause &nbsp;·&nbsp; R replay scene &nbsp;·&nbsp; M mute &nbsp;·&nbsp; F fullscreen</div>
 
   <!-- ───────────── BOOT ───────────── -->
   <script type="module" src="./main.js"></script>

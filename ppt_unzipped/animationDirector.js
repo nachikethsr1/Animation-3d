@@ -22,7 +22,7 @@
  *   this.anim.killAll();
  */
 
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 
 export class AnimationDirector {
   constructor() {

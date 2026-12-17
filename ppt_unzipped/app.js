@@ -1,8 +1,8 @@
 /**
  * THE LIVING PLANET — app.js
  * The orchestrator. Creates the Renderer / SceneManager / AudioManager /
- * InputController / PresentationController, registers the four scenes,
- * and wires the DOM buttons (START, EXPLORE, TAP, mute, replay, fullscreen).
+ * InputController / PresentationController, registers the opening prelude and
+ * two approved scenes, and wires the existing presentation controls.
  *
  * Also exposes the HUD API that PresentationController and scenes call into:
  *   showHUD() / hideHUD()
@@ -22,8 +22,8 @@ import { AudioManager } from './audioManager.js';
 import { OpeningScene } from './openingScene.js';
 import { EnergyFlowScene } from './energyFlowScene.js';
 import { GeographyScene } from './geographyScene.js';
-import { BiomesScene } from './biomesScene.js';
-import gsap from 'gsap';
+import { setAnimationPaused } from './animationHelpers.js';
+import { gsap } from 'gsap';
 
 const ICON_SOUND = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg>';
 const ICON_MUTED = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>';
@@ -49,7 +49,9 @@ export class App {
       btnStart:      $('btn-start'),
       btnExplore:    $('btn-explore'),
       btnTap:        $('btn-tap'),
+      btnPrevious:   $('btn-previous'),
       btnMute:       $('btn-mute'),
+      btnPause:      $('btn-pause'),
       btnReplay:     $('btn-replay'),
       btnFullscreen: $('btn-fullscreen'),
       iconMute:      $('icon-mute'),
@@ -93,7 +95,6 @@ export class App {
     this.sceneManager.register('opening',    new OpeningScene(ctx));
     this.sceneManager.register('energyFlow', new EnergyFlowScene(ctx));
     this.sceneManager.register('geography',  new GeographyScene(ctx));
-    this.sceneManager.register('biomes',     new BiomesScene(ctx));
   }
 
   _wireUI() {
@@ -112,13 +113,17 @@ export class App {
     this.dom.btnTap.addEventListener('click', (e) => this._tryTap(e));
 
     // Utility buttons
+    this.dom.btnPrevious.addEventListener('click',   () => { if (!this._userPaused) this.presentationController.previous(); });
     this.dom.btnMute.addEventListener('click',       () => this.toggleMute());
+    this.dom.btnPause.addEventListener('click',      () => this.togglePause());
     this.dom.btnReplay.addEventListener('click',     () => this.replay());
     this.dom.btnFullscreen.addEventListener('click', () => this.toggleFullscreen());
 
     // Keyboard / touch routed through InputController → same handlers
     this.inputController.on('tap',        () => this._tryTap());
+    this.inputController.on('previous',   () => { if (!this._userPaused) this.presentationController.previous(); });
     this.inputController.on('replay',     () => this.replay());
+    this.inputController.on('pause',      () => this.togglePause());
     this.inputController.on('mute',       () => this.toggleMute());
     this.inputController.on('fullscreen', () => this.toggleFullscreen());
   }
@@ -128,6 +133,7 @@ export class App {
    * screens) or disabled (mid-transition), silently ignore.
    */
   _tryTap(e) {
+    if (this._userPaused) return;
     const tap = this.dom.btnTap;
     if (tap.classList.contains('hidden')) return;
     if (tap.disabled || tap.classList.contains('is-disabled')) return;
@@ -161,7 +167,7 @@ export class App {
     } else {
       this.sceneManager.start();
     }
-    this.announce('The Living Planet presentation. Select Start to begin. When TAP is active, use Space or Right Arrow to advance; press R to replay, M to mute, or F for fullscreen.');
+    this.announce('The Living Planet presentation. Select Start to begin. When TAP is active, use Space or Right Arrow to advance; Left Arrow goes back one step or scene, P pauses or resumes, R replays the current scene, M toggles mute, and F toggles fullscreen.');
   }
 
   // ── Controls (from buttons or keyboard) ─────────────────
@@ -176,8 +182,33 @@ export class App {
     this.announce(muted ? 'Audio muted.' : 'Audio unmuted.');
   }
 
+  togglePause() {
+    this._userPaused = !this._userPaused;
+    const button = this.dom.btnPause;
+    button.setAttribute('aria-pressed', String(this._userPaused));
+    button.setAttribute('aria-label', this._userPaused ? 'Resume presentation (P)' : 'Pause presentation (P)');
+    button.title = this._userPaused ? 'Resume (P)' : 'Pause (P)';
+    button.textContent = this._userPaused ? '▶' : 'Ⅱ';
+    if (this._userPaused) {
+      setAnimationPaused(true);
+      this.sceneManager.stop();
+      gsap.globalTimeline.pause();
+      this.audioManager.suspend();
+      this.announce('Presentation paused. Press P or activate Resume to continue.');
+    } else {
+      const shouldRemainPaused = this._visibilityPaused || document.hidden;
+      setAnimationPaused(shouldRemainPaused);
+      if (!shouldRemainPaused) {
+        gsap.globalTimeline.resume();
+        this.audioManager.resume();
+        if (this._appStarted) this.sceneManager.start();
+      }
+      this.announce('Presentation resumed.');
+    }
+  }
+
   replay() {
-    this.presentationController.replay();
+    if (!this._userPaused) this.presentationController.replay();
   }
 
   toggleFullscreen() {
@@ -349,10 +380,12 @@ export class App {
   _initVisibility() {
     this._appStarted = false;
     this._visibilityPaused = false;
+    this._userPaused = false;
     this._handleVisibilityChange = () => {
       if (document.hidden) {
         if (this._visibilityPaused) return;
         this._visibilityPaused = true;
+        setAnimationPaused(true);
         this.sceneManager.stop();
         gsap.globalTimeline.pause();
         this.audioManager.suspend();
@@ -360,6 +393,8 @@ export class App {
       }
       if (!this._visibilityPaused) return;
       this._visibilityPaused = false;
+      if (this._userPaused) return;
+      setAnimationPaused(false);
       gsap.globalTimeline.resume();
       this.audioManager.resume();
       if (this._appStarted) this.sceneManager.start();
