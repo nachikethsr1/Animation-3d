@@ -1,0 +1,647 @@
+<!-- ... existing code ... -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Geography of India — Three.js Scene</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #070d16;
+            color: #e8eef5;
+            -webkit-font-smoothing: antialiased;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+            cursor: grab;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+        .glass-card {
+            background: rgba(11, 20, 33, 0.76);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 184, 214, 0.18);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+        }
+        .marker-callout {
+            position: fixed;
+            transform: translate(0, -50%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.35s ease;
+            white-space: nowrap;
+        }
+        .ctrl-btn {
+            transition: all 0.16s ease;
+        }
+        .ctrl-btn:hover {
+            background-color: rgba(255, 255, 255, 0.12);
+        }
+    </style>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body class="relative select-none">
+
+    <!-- WebGL Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Projected Marker Callouts -->
+    <div id="callout-ladakh" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-sky-200 z-10">
+        LADAKH
+    </div>
+    <div id="callout-himalaya" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-indigo-200 z-10">
+        HIMALAYA
+    </div>
+    <div id="callout-sundarbans" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-cyan-200 z-10">
+        SUNDARBANS
+    </div>
+    <div id="callout-chhattisgarh" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-lime-200 z-10">
+        CHHATTISGARH
+    </div>
+    <div id="callout-odisha" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-teal-200 z-10">
+        ODISHA
+    </div>
+    <div id="callout-western-ghats" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-amber-200 z-10">
+        WESTERN GHATS
+    </div>
+    <div id="callout-kerala" class="marker-callout glass-card rounded-xl px-2.5 py-1 text-[11px] font-semibold tracking-wider text-emerald-200 z-10">
+        KERALA
+    </div>
+
+    <!-- Minimal Header Badge (Top Left) -->
+        <div class="pointer-events-none fixed top-4 left-4 right-4 sm:right-auto sm:top-6 sm:left-6 z-20 max-w-sm">
+            <div class="glass-card rounded-2xl px-4 py-3 pointer-events-auto">
+                <div class="flex items-center justify-between gap-3">
+                    <h1 class="text-sm sm:text-base font-semibold tracking-tight text-slate-100">
+                        Geography of India
+                    </h1>
+                    <span class="text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-200 border border-teal-400/25">
+                        North-to-South Atlas
+                    </span>
+                </div>
+                <p class="text-xs text-slate-300/85 mt-1 leading-relaxed">
+                    Ladakh at top to Kerala at bottom, highlighting Himalaya, Chhattisgarh, reserves &amp; hotspots.
+                </p>
+            </div>
+        </div>
+
+        <!-- Presentation Controls (Bottom Center / Responsive) -->
+        <div class="fixed bottom-4 left-4 right-4 sm:bottom-6 z-20 flex justify-center">
+            <div class="glass-card rounded-2xl p-2 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
+                <button id="btn-show-map" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-white/15 bg-white/5 text-slate-200">
+                    Show Map
+                </button>
+                <button id="btn-hide-map" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-white/15 bg-white/5 text-slate-200">
+                    Hide Map
+                </button>
+                <button id="btn-show-markers" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-teal-400/35 bg-teal-900/35 text-teal-100">
+                    Show Markers
+                </button>
+                <button id="btn-hide-markers" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-white/15 bg-white/5 text-slate-200">
+                    Hide Markers
+                </button>
+                <button id="btn-reset-cam" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-white/15 bg-white/5 text-slate-200">
+                    Reset Camera
+                </button>
+                <button id="btn-replay" class="ctrl-btn px-3 py-1.5 text-xs font-medium rounded-xl border border-white/15 bg-white/5 text-slate-200">
+                    Replay Intro
+                </button>
+            </div>
+        </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        const CENTER_LON = 82.5;
+        const CENTER_LAT = 21.5;
+        const MAP_BOUNDS = { scale: 0.42 };
+
+        const MAINLAND_INDIA_COORDS = [
+            [77.4, 35.5], [79.8, 34.8], [80.9, 30.8], [83.5, 29.8], [86.8, 28.1],
+            [88.1, 27.9], [89.4, 27.3], [91.8, 27.8], [94.2, 28.6], [96.6, 28.2],
+            [97.1, 27.2], [95.4, 25.4], [94.6, 23.6], [93.2, 22.1], [91.9, 23.2],
+            [91.4, 24.4], [89.9, 25.3], [88.9, 26.2], [88.2, 25.4], [88.5, 23.5],
+            [88.9, 22.0], [87.6, 21.6], [86.8, 20.7], [85.3, 19.3], [83.4, 17.7],
+            [81.3, 16.3], [80.2, 13.1], [79.8, 10.3], [77.6, 8.1],  [76.4, 8.8],
+            [75.3, 12.6], [74.3, 15.1], [73.0, 18.8], [72.6, 20.9], [70.4, 20.9],
+            [69.0, 22.4], [68.4, 23.6], [70.8, 24.4], [71.5, 26.8], [73.8, 28.6],
+            [75.8, 30.9], [74.6, 32.5], [75.8, 34.2]
+        ];
+
+        const ANDAMAN_NICOBAR_ISLANDS = [
+            [[92.7, 13.2], [93.0, 12.6], [92.7, 11.7], [92.4, 12.4]],
+            [[92.9, 11.5], [93.1, 10.6], [92.7, 10.5], [92.6, 11.2]],
+            [[93.8, 9.2],  [94.0, 8.0],  [93.6, 7.0],  [93.4, 8.2]]
+        ];
+
+        const LAKSHADWEEP_ISLANDS = [
+            [[72.6, 11.6], [72.8, 11.4], [72.6, 11.2], [72.4, 11.4]],
+            [[72.2, 10.8], [72.4, 10.6], [72.2, 10.4], [72.0, 10.6]],
+            [[73.0, 10.1], [73.2, 9.9],  [73.0, 9.7],  [72.8, 9.9]]
+        ];
+
+        // Key states, mountain ranges, biodiversity hotspots & reserves (North to South)
+        const LOCATION_MARKERS = [
+            {
+                id: 'ladakh',
+                label: 'LADAKH',
+                lon: 77.58,
+                lat: 34.15,
+                color: 0x7dd3fc,
+                calloutId: 'callout-ladakh',
+                calloutOffset: { x: 26, y: -14 }
+            },
+            {
+                id: 'himalaya',
+                label: 'HIMALAYA',
+                lon: 88.20,
+                lat: 28.10,
+                color: 0xa5b4fc,
+                calloutId: 'callout-himalaya',
+                calloutOffset: { x: 26, y: -14 }
+            },
+            {
+                id: 'sundarbans',
+                label: 'SUNDARBANS',
+                lon: 89.00,
+                lat: 21.95,
+                color: 0x67e8f9,
+                calloutId: 'callout-sundarbans',
+                calloutOffset: { x: 26, y: -4 }
+            },
+            {
+                id: 'chhattisgarh',
+                label: 'CHHATTISGARH',
+                lon: 81.86,
+                lat: 21.27,
+                color: 0xbef264,
+                calloutId: 'callout-chhattisgarh',
+                calloutOffset: { x: -168, y: -6 }
+            },
+            {
+                id: 'odisha',
+                label: 'ODISHA',
+                lon: 85.09,
+                lat: 20.29,
+                color: 0x5eead4,
+                calloutId: 'callout-odisha',
+                calloutOffset: { x: 28, y: 4 }
+            },
+            {
+                id: 'western-ghats',
+                label: 'WESTERN GHATS',
+                lon: 74.60,
+                lat: 15.20,
+                color: 0xfcd34d,
+                calloutId: 'callout-western-ghats',
+                calloutOffset: { x: -172, y: 0 }
+            },
+            {
+                id: 'kerala',
+                label: 'KERALA',
+                lon: 76.27,
+                lat: 10.15,
+                color: 0x34d399,
+                calloutId: 'callout-kerala',
+                calloutOffset: { x: -158, y: 12 }
+            }
+        ];
+
+        function geoToScene(lon, lat) {
+            const cosLat = Math.cos(THREE.MathUtils.degToRad(CENTER_LAT));
+            const x = (lon - CENTER_LON) * MAP_BOUNDS.scale * cosLat;
+            const z = -(lat - CENTER_LAT) * MAP_BOUNDS.scale;
+            return { x, z };
+        }
+
+        function buildShapeFromGeoCoords(coords) {
+            const shape = new THREE.Shape();
+            for (let i = 0; i < coords.length; i++) {
+                const { x, z } = geoToScene(coords[i][0], coords[i][1]);
+                const shapeY = -z;
+                if (i === 0) shape.moveTo(x, shapeY);
+                else shape.lineTo(x, shapeY);
+            }
+            shape.closePath();
+            return shape;
+        }
+
+        function buildBorderLineFromGeoCoords(coords, yPos, colorHex, opacity = 0.9) {
+            const pts = coords.map(([lon, lat]) => {
+                const { x, z } = geoToScene(lon, lat);
+                return new THREE.Vector3(x, yPos, z);
+            });
+            pts.push(pts[0].clone());
+            const geom = new THREE.BufferGeometry().setFromPoints(pts);
+            const mat = new THREE.LineBasicMaterial({
+                color: colorHex,
+                transparent: true,
+                opacity
+            });
+            return new THREE.Line(geom, mat);
+        }
+
+        function initIndiaMapScene() {
+            const container = document.getElementById('canvas-container');
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x070d16);
+
+            const camera = new THREE.PerspectiveCamera(
+                36,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                120
+            );
+            const DEFAULT_CAM_POS = new THREE.Vector3(0.0, 18.2, 1.4);
+            const DEFAULT_CAM_TARGET = new THREE.Vector3(0.0, 0.0, 0.0);
+            camera.position.copy(DEFAULT_CAM_POS);
+
+            const renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                powerPreference: 'high-performance'
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            const controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.enablePan = false;
+            controls.minDistance = 8.0;
+            controls.maxDistance = 34.0;
+            controls.maxPolarAngle = Math.PI * 0.46;
+            controls.target.copy(DEFAULT_CAM_TARGET);
+            controls.update();
+
+            // Soft ambient & directional illumination
+            scene.add(new THREE.HemisphereLight(0x9ec5b8, 0x0b1320, 0.95));
+            const dirLight = new THREE.DirectionalLight(0xe6f2ff, 0.75);
+            dirLight.position.set(4, 16, 6);
+            scene.add(dirLight);
+
+            // Subtle reference graticule lines
+            const graticuleGroup = new THREE.Group();
+            const gratMat = new THREE.LineBasicMaterial({
+                color: 0x1e334d,
+                transparent: true,
+                opacity: 0.28
+            });
+            for (let lon = 68; lon <= 98; lon += 4) {
+                const a = geoToScene(lon, 6);
+                const b = geoToScene(lon, 37);
+                const g = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(a.x, -0.04, a.z),
+                    new THREE.Vector3(b.x, -0.04, b.z)
+                ]);
+                graticuleGroup.add(new THREE.Line(g, gratMat));
+            }
+            for (let lat = 8; lat <= 36; lat += 4) {
+                const a = geoToScene(67, lat);
+                const b = geoToScene(98, lat);
+                const g = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(a.x, -0.04, a.z),
+                    new THREE.Vector3(b.x, -0.04, b.z)
+                ]);
+                graticuleGroup.add(new THREE.Line(g, gratMat));
+            }
+            scene.add(graticuleGroup);
+
+            // Main Map Group
+            const mapGroup = new THREE.Group();
+            mapGroup.name = 'IndiaMapGroup';
+            scene.add(mapGroup);
+
+            const fillMaterials = [];
+            const borderMaterials = [];
+
+            const landMat = new THREE.MeshStandardMaterial({
+                color: 0x2c5e42,
+                roughness: 0.85,
+                metalness: 0.05,
+                flatShading: true,
+                transparent: true,
+                opacity: 0.0
+            });
+            const islandMat = new THREE.MeshStandardMaterial({
+                color: 0x356c4c,
+                roughness: 0.85,
+                metalness: 0.05,
+                flatShading: true,
+                transparent: true,
+                opacity: 0.0
+            });
+            fillMaterials.push(landMat, islandMat);
+
+            const extrudeOpts = {
+                depth: 0.14,
+                bevelEnabled: true,
+                bevelSegments: 1,
+                steps: 1,
+                bevelSize: 0.03,
+                bevelThickness: 0.03
+            };
+
+            const mainlandShape = buildShapeFromGeoCoords(MAINLAND_INDIA_COORDS);
+            const mainlandGeom = new THREE.ExtrudeGeometry(mainlandShape, extrudeOpts);
+            mainlandGeom.rotateX(-Math.PI / 2);
+            const mainlandMesh = new THREE.Mesh(mainlandGeom, landMat);
+            mapGroup.add(mainlandMesh);
+
+            const mainlandBorder = buildBorderLineFromGeoCoords(MAINLAND_INDIA_COORDS, 0.18, 0x86efac, 0.0);
+            borderMaterials.push(mainlandBorder.material);
+            mapGroup.add(mainlandBorder);
+
+            const softGlowBorder = buildBorderLineFromGeoCoords(MAINLAND_INDIA_COORDS, 0.15, 0x38bdf8, 0.0);
+            softGlowBorder.scale.set(1.006, 1, 1.006);
+            borderMaterials.push(softGlowBorder.material);
+            mapGroup.add(softGlowBorder);
+
+            const allIslands = [...ANDAMAN_NICOBAR_ISLANDS, ...LAKSHADWEEP_ISLANDS];
+            for (const islCoords of allIslands) {
+                const islShape = buildShapeFromGeoCoords(islCoords);
+                const islGeom = new THREE.ExtrudeGeometry(islShape, {
+                    depth: 0.11,
+                    bevelEnabled: false
+                });
+                islGeom.rotateX(-Math.PI / 2);
+                const islMesh = new THREE.Mesh(islGeom, islandMat);
+                mapGroup.add(islMesh);
+
+                const islLine = buildBorderLineFromGeoCoords(islCoords, 0.13, 0x86efac, 0.0);
+                borderMaterials.push(islLine.material);
+                mapGroup.add(islLine);
+            }
+
+            // Location Markers Group
+            const markersGroup = new THREE.Group();
+            markersGroup.name = 'IndiaLocationMarkers';
+            mapGroup.add(markersGroup);
+
+            const markerItems = LOCATION_MARKERS.map((m) => {
+                const { x, z } = geoToScene(m.lon, m.lat);
+                const itemGroup = new THREE.Group();
+                itemGroup.position.set(x, 0.18, z);
+
+                const dotMat = new THREE.MeshBasicMaterial({
+                    color: m.color,
+                    transparent: true,
+                    opacity: 0
+                });
+                const dotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), dotMat);
+                dotMesh.position.y = 0.08;
+                itemGroup.add(dotMesh);
+
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: m.color,
+                    transparent: true,
+                    opacity: 0,
+                    side: THREE.DoubleSide
+                });
+                const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.28, 24), ringMat);
+                ringMesh.rotation.x = -Math.PI / 2;
+                ringMesh.position.y = 0.02;
+                itemGroup.add(ringMesh);
+
+                const stemGeom = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(0, 0.08, 0),
+                    new THREE.Vector3(0, 0.55, 0)
+                ]);
+                const stemMat = new THREE.LineBasicMaterial({
+                    color: m.color,
+                    transparent: true,
+                    opacity: 0
+                });
+                const stemLine = new THREE.Line(stemGeom, stemMat);
+                itemGroup.add(stemLine);
+
+                markersGroup.add(itemGroup);
+
+                return {
+                    spec: m,
+                    worldAnchor: new THREE.Vector3(x, 0.62, z),
+                    group: itemGroup,
+                    dotMat,
+                    ringMat,
+                    ringMesh,
+                    stemMat,
+                    calloutEl: document.getElementById(m.calloutId),
+                    reveal: 0,
+                    targetReveal: 0
+                };
+            });
+
+            // Entrance & Visibility State
+            let mapVisible = true;
+            let markersVisible = true;
+            let fillOpacity = 0;
+            let borderOpacity = 0;
+            let introActive = true;
+            let introTimer = 0;
+            let targetCamPos = null;
+            let targetLookAt = null;
+
+            function startIntroSequence() {
+                introActive = true;
+                introTimer = 0;
+                fillOpacity = 0;
+                borderOpacity = 0;
+                for (let i = 0; i < markerItems.length; i++) {
+                    markerItems[i].reveal = 0;
+                    markerItems[i].targetReveal = 0;
+                }
+            }
+
+            function showIndiaMap() {
+                mapVisible = true;
+                mapGroup.visible = true;
+            }
+
+            function hideIndiaMap() {
+                mapVisible = false;
+                mapGroup.visible = false;
+                for (let i = 0; i < markerItems.length; i++) {
+                    if (markerItems[i].calloutEl) {
+                        markerItems[i].calloutEl.style.opacity = '0';
+                    }
+                }
+            }
+
+            function showLocationMarkers() {
+                markersVisible = true;
+                markersGroup.visible = true;
+                for (let i = 0; i < markerItems.length; i++) {
+                    markerItems[i].targetReveal = 1;
+                }
+            }
+
+            function hideLocationMarkers() {
+                markersVisible = false;
+                for (let i = 0; i < markerItems.length; i++) {
+                    markerItems[i].targetReveal = 0;
+                    if (markerItems[i].calloutEl) {
+                        markerItems[i].calloutEl.style.opacity = '0';
+                    }
+                }
+            }
+
+            function resetMapCamera() {
+                targetCamPos = DEFAULT_CAM_POS.clone();
+                targetLookAt = DEFAULT_CAM_TARGET.clone();
+            }
+
+            window.IndiaMapScene = {
+                showIndiaMap,
+                hideIndiaMap,
+                showLocationMarkers,
+                hideLocationMarkers,
+                resetMapCamera,
+                replayEntrance: startIntroSequence
+            };
+
+            controls.addEventListener('start', () => {
+                targetCamPos = null;
+                targetLookAt = null;
+            });
+
+            document.getElementById('btn-show-map').addEventListener('click', showIndiaMap);
+            document.getElementById('btn-hide-map').addEventListener('click', hideIndiaMap);
+            document.getElementById('btn-show-markers').addEventListener('click', showLocationMarkers);
+            document.getElementById('btn-hide-markers').addEventListener('click', hideLocationMarkers);
+            document.getElementById('btn-reset-cam').addEventListener('click', resetMapCamera);
+            document.getElementById('btn-replay').addEventListener('click', () => {
+                showIndiaMap();
+                showLocationMarkers();
+                resetMapCamera();
+                startIntroSequence();
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            const projVec = new THREE.Vector3();
+            function updateMarkerCallouts(elapsed) {
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+
+                for (let i = 0; i < markerItems.length; i++) {
+                    const item = markerItems[i];
+                    item.dotMat.opacity = item.reveal * 0.95;
+                    item.stemMat.opacity = item.reveal * 0.65;
+
+                    const pulse = 1.0 + 0.18 * Math.sin(elapsed * 2.4 + i * 1.1);
+                    item.ringMesh.scale.setScalar(pulse);
+                    item.ringMat.opacity = item.reveal * (0.36 + 0.14 * Math.sin(elapsed * 2.4 + i * 1.1));
+
+                    if (!item.calloutEl) continue;
+                    if (!mapVisible || !markersVisible || item.reveal < 0.08) {
+                        item.calloutEl.style.opacity = '0';
+                        continue;
+                    }
+
+                    projVec.copy(item.worldAnchor).project(camera);
+                    if (projVec.z >= 1.0) {
+                        item.calloutEl.style.opacity = '0';
+                        continue;
+                    }
+
+                    const sx = (projVec.x * 0.5 + 0.5) * w;
+                    const sy = (-projVec.y * 0.5 + 0.5) * h;
+                    const cx = THREE.MathUtils.clamp(sx + item.spec.calloutOffset.x, 12, w - 185);
+                    const cy = THREE.MathUtils.clamp(sy + item.spec.calloutOffset.y, 68, h - 76);
+
+                    item.calloutEl.style.left = `${cx}px`;
+                    item.calloutEl.style.top = `${cy}px`;
+                    item.calloutEl.style.opacity = String(item.reveal);
+                }
+            }
+
+            startIntroSequence();
+
+            const clock = new THREE.Clock();
+            function animate() {
+                requestAnimationFrame(animate);
+                const dt = Math.min(clock.getDelta(), 0.05);
+                const elapsed = clock.elapsedTime;
+
+                if (introActive) {
+                    introTimer += dt;
+                    for (let m = 0; m < markerItems.length; m++) {
+                        if (introTimer >= 2.0 + m * 0.25) {
+                            markerItems[m].targetReveal = 1;
+                        }
+                    }
+                    if (introTimer >= 2.0 + markerItems.length * 0.25) {
+                        introActive = false;
+                    }
+                }
+
+                const targetFill = mapVisible ? 0.92 : 0.0;
+                const targetBorder = mapVisible ? (introActive && introTimer < 1.1 ? 0.0 : 0.88) : 0.0;
+                fillOpacity = THREE.MathUtils.lerp(fillOpacity, targetFill, 1 - Math.exp(-3.2 * dt));
+                borderOpacity = THREE.MathUtils.lerp(borderOpacity, targetBorder, 1 - Math.exp(-3.8 * dt));
+
+                for (let i = 0; i < fillMaterials.length; i++) {
+                    fillMaterials[i].opacity = fillOpacity;
+                }
+                for (let i = 0; i < borderMaterials.length; i++) {
+                    borderMaterials[i].opacity = i === 1 ? borderOpacity * 0.35 : borderOpacity;
+                }
+
+                for (let i = 0; i < markerItems.length; i++) {
+                    const mItem = markerItems[i];
+                    const effTarget = (mapVisible && markersVisible) ? mItem.targetReveal : 0;
+                    mItem.reveal = THREE.MathUtils.lerp(mItem.reveal, effTarget, 1 - Math.exp(-5.0 * dt));
+                }
+
+                if (targetCamPos && targetLookAt) {
+                    camera.position.lerp(targetCamPos, 0.08);
+                    controls.target.lerp(targetLookAt, 0.08);
+                    if (
+                        camera.position.distanceTo(targetCamPos) < 0.01 &&
+                        controls.target.distanceTo(targetLookAt) < 0.01
+                    ) {
+                        camera.position.copy(targetCamPos);
+                        controls.target.copy(targetLookAt);
+                        targetCamPos = null;
+                        targetLookAt = null;
+                    }
+                }
+
+                controls.update();
+                updateMarkerCallouts(elapsed);
+                renderer.render(scene, camera);
+            }
+
+            animate();
+        }
+
+        window.addEventListener('DOMContentLoaded', initIndiaMapScene);
+    </script>
+</body>
+</html>
